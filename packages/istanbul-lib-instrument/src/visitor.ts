@@ -15,6 +15,8 @@ import type { ESTree } from "rolldown/utils";
 
 import { SHA, MAGIC_KEY, MAGIC_VALUE } from "./constants";
 import { getIgnoredLines } from "./ignored-lines";
+import { DecisionCoverage } from "./mcdc";
+import type { DecisionCoverageOptions } from "./mcdc";
 import { SourceCoverage } from "./source-coverage";
 import type { InputSourceMap, SourceCoverageData } from "./source-coverage";
 
@@ -37,6 +39,10 @@ export interface VisitorOptions {
   coverageVariable: string;
   /** report boolean value of logical expressions (default `false`) */
   reportLogic: boolean;
+  /** track modified condition/decision coverage (MC/DC) of logical expressions (default `false`) */
+  mcdc: boolean;
+  /** modules and exports that create JSX elements, see `InstrumenterOptions.jsxSources` */
+  jsxSources: string[];
   /** the global coverage variable scope (default `this`) */
   coverageGlobalScope: string;
   /** use an evaluated function to find coverageGlobalScope (default `true`) */
@@ -193,6 +199,8 @@ class VisitState {
   ignoreClassMethods: string[];
   ignoredLines: Map<string | null, Set<number>>;
   reportLogic: boolean;
+  mcdc?: DecisionCoverage;
+  terminatedDirectives: Set<number>;
   commentsByEnd: Map<number, Comment>;
   parents: WeakMap<Node, ParentInfo>;
   skipAll: WeakSet<Node>;
@@ -210,13 +218,14 @@ class VisitState {
     reportLogic = false,
     ignoreLines = false,
     storeInputSourceMap = true,
+    mcdc?: DecisionCoverageOptions,
   ) {
     this.code = code;
     this.s = s;
     this.locator = new Locator(code);
     this.varName = genVar(sourceFilePath);
     this.nextIgnore = null;
-    this.cov = new SourceCoverage(sourceFilePath);
+    this.cov = new SourceCoverage(sourceFilePath, mcdc !== undefined);
 
     if (typeof inputSourceMap !== "undefined") {
       if (storeInputSourceMap) {
@@ -231,6 +240,8 @@ class VisitState {
     this.ignoreClassMethods = ignoreClassMethods;
     this.ignoredLines = new Map();
     this.reportLogic = reportLogic;
+    this.mcdc = mcdc && new DecisionCoverage(this, mcdc);
+    this.terminatedDirectives = new Set();
     this.commentsByEnd = new Map(comments.map((c) => [c.end, c]));
     this.parents = new WeakMap();
     this.skipAll = new WeakSet();
@@ -245,10 +256,12 @@ class VisitState {
 
   // should we ignore the node? Yes, if specifically ignoring
   shouldIgnore(node: VisitNode): boolean {
-    if (this.nextIgnore) {
-      return true;
-    }
+    return this.nextIgnore !== null || this.isOnIgnoredLine(node);
+  }
 
+  // whether the node starts between the `istanbul ignore start` and `stop` hints of the
+  // original code
+  isOnIgnoredLine(node: VisitNode): boolean {
     if (!this.traceMap) {
       return false;
     }
@@ -349,7 +362,7 @@ class VisitState {
     }
   }
 
-  increase(type: string, id: number, index: number | null): string {
+  increase(type: string, id: number, index: number | string | null): string {
     return `${this.varName}().${type}[${id}]` + (index !== null ? `[${index}]` : "") + "++";
   }
 
@@ -376,7 +389,11 @@ class VisitState {
     if (!lastDirective) {
       return body.type === "Program" ? programStart(this.code, body) : body.start + 1;
     }
-    if (this.code[lastDirective.end - 1] !== ";") {
+    if (
+      this.code[lastDirective.end - 1] !== ";" &&
+      !this.terminatedDirectives.has(lastDirective.end)
+    ) {
+      this.terminatedDirectives.add(lastDirective.end);
       this.s.appendLeft(lastDirective.end, ";");
     }
     return lastDirective.end;
@@ -403,7 +420,8 @@ class VisitState {
   // wraps `node` in a sequence expression, e.g. `(cov().s[0]++, node)`
   wrapExpression(node: Node, prefix: string, suffix = ")"): void {
     // an expression statement must not start with "(" after an unterminated statement
-    if (this.expressionStatementStarts.has(node.start)) {
+    // only the outermost of the wrappers starting at the same position needs it
+    if (this.expressionStatementStarts.delete(node.start)) {
       prefix = ";" + prefix;
     }
     this.s.appendRight(node.start, prefix);
@@ -566,6 +584,16 @@ class VisitState {
         for (const visitor of visitors) {
           visitor.call(this, node);
         }
+      } else if (
+        this.mcdc &&
+        !this.nextIgnore &&
+        node.type === "ArrowFunctionExpression" &&
+        node.body.type !== "BlockStatement"
+      ) {
+        // A line ignore range can end inside the body. Give its decisions a local
+        // scope without adding counters for the ignored arrow or its implicit return.
+        this.wrapArrowBody(node);
+        this.s.appendRight(node.body.start, "return ");
       }
     }
 
@@ -592,6 +620,12 @@ class VisitState {
     if (visitors) {
       this.onExit(node);
     }
+  }
+
+  wrapArrowBody(arrow: ESTree.ArrowFunctionExpression): void {
+    // Insert the opening brace before any MC/DC variables, see `DecisionCoverage#declareVariable`.
+    this.s.appendLeft(arrow.body.start, "{");
+    this.s.prependLeft(arrow.body.end, "}");
   }
 
   // the expression body of an arrow function is wrapped in a block with a return statement
@@ -662,8 +696,7 @@ function blockBody(this: VisitState, node: Node) {
 function convertArrowExpression(this: VisitState, node: ESTree.ArrowFunctionExpression) {
   if (node.body.type !== "BlockStatement") {
     this.convertedArrows.add(node);
-    this.s.appendRight(node.body.start, "{");
-    this.s.prependLeft(node.body.end, "}");
+    this.wrapArrowBody(node);
   }
 }
 
@@ -750,19 +783,23 @@ function coverTernary(this: VisitState, node: ESTree.ConditionalExpression) {
 
 function coverLogicalExpression(this: VisitState, node: ESTree.LogicalExpression) {
   const { parent } = this.parents.get(node)!;
-  if (parent && parent.type === "LogicalExpression") {
-    return; // already processed
-  }
-  const leaves: Node[] = [];
-  this.findLeaves(node, leaves);
-  const b = this.cov.newBranch("binary-expr", this.loc(node), this.reportLogic);
-  for (const leaf of leaves) {
-    const hint = this.hintFor(leaf);
-    if (hint === "next") {
-      continue;
+  const wrapConditions = this.mcdc?.cover(node);
+
+  if (!parent || parent.type !== "LogicalExpression") {
+    const leaves: Node[] = [];
+    this.findLeaves(node, leaves);
+    const b = this.cov.newBranch("binary-expr", this.loc(node), this.reportLogic);
+    for (const leaf of leaves) {
+      const hint = this.hintFor(leaf);
+      if (hint === "next") {
+        continue;
+      }
+      this.insertLogicalCounter(leaf, b);
     }
-    this.insertLogicalCounter(leaf, b);
   }
+
+  // the MC/DC conditions are wrapped inside the branch counters
+  wrapConditions?.();
 }
 
 const codeVisitor: Record<string, VisitFunction[]> = {
@@ -964,6 +1001,7 @@ function instrumentProgram(
     visitorOpts.reportLogic,
     visitorOpts.ignoreLines,
     visitorOpts.storeInputSourceMap,
+    visitorOpts.mcdc ? { program, jsxSources: visitorOpts.jsxSources } : undefined,
   );
 
   // the rewire plugin (and potentially other middleware)
@@ -992,6 +1030,7 @@ function instrumentProgram(
   for (const statement of program.body) {
     visitState.visit(statement, program, "body");
   }
+  visitState.mcdc?.insertScopeVariables();
 
   visitState.cov.freeze();
   const coverageData: InstrumentedCoverageData = visitState.cov.toJSON();

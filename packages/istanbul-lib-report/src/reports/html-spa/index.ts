@@ -13,7 +13,7 @@ import HtmlReport from "../html/index";
 import type { HtmlOptions, LinkMapper } from "../html/index";
 
 /** options accepted by {@link HtmlSpaReport} */
-export interface HtmlSpaOptions extends Omit<HtmlOptions, "theme"> {
+export interface HtmlSpaOptions extends Omit<HtmlOptions, "theme" | "singleFile"> {
   /** the metrics to show in the report UI, defaults to lines, branches and functions */
   metricsToShow?: ("lines" | "branches" | "functions" | "statements")[];
 }
@@ -85,7 +85,7 @@ class HtmlSpaReport extends ReportBase {
     this.subdir = opts.subdir || "";
     this.date = Date();
     this.skipEmpty = opts.skipEmpty;
-    this.htmlReport = new HtmlReport(opts);
+    this.htmlReport = new HtmlReport({ ...opts, singleFile: false });
     this.htmlReport.getBreadcrumbHtml = function () {
       return '<a href="javascript:history.back()">Back</a>';
     };

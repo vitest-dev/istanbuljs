@@ -4,11 +4,12 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 
 import type { CoverageSummary, Totals } from "@vitest/istanbul-lib-coverage";
 
 import * as html from "../../html-escape";
-import type { Context, FileWriter, ReportNode } from "../../index";
+import type { Context, ContentWriter, FileWriter, ReportNode } from "../../index";
 import ReportBase from "../../report-base";
 import annotator from "./annotator";
 import type { AnnotatedData } from "./annotator";
@@ -42,6 +43,11 @@ export interface HtmlOptions {
    * preference, or the page embedding the report, like Vitest UI
    */
   theme?: HtmlTheme;
+  /**
+   * writes the whole report to one self-contained `index.html`, which needs
+   * JavaScript to navigate; can't be combined with `linkMapper`
+   */
+  singleFile?: boolean;
 }
 
 /** data threaded through the header/footer templates while rendering a page */
@@ -104,6 +110,23 @@ function htmlHead(details: TemplateData): string {
 }
 
 function headerTemplate(details: TemplateData): string {
+  return `
+<!doctype html>
+<html ${htmlAttributes(details)}>
+${htmlHead(details)}
+<body>
+<div class='wrapper'>
+    ${viewHeaderTemplate(details, details.fixedTheme ? "" : themePickerTemplate)}
+    `;
+}
+
+function htmlAttributes(details: TemplateData): string {
+  const theme = details.fixedTheme;
+  return `lang="en"${theme ? ` data-theme="${html.escape(theme)}"` : ""}`;
+}
+
+/** the part of a page that the single-file report swaps along with the page's table */
+function viewHeaderTemplate(details: TemplateData, themePicker = ""): string {
   function metricsTemplate({ pct, covered, total }: Totals, kind: string): string {
     return `
             <div class='fl pad1y space-right2'>
@@ -140,13 +163,8 @@ function headerTemplate(details: TemplateData): string {
   }
 
   return `
-<!doctype html>
-<html lang="en"${details.fixedTheme ? ` data-theme="${html.escape(details.fixedTheme)}"` : ""}>
-${htmlHead(details)}
-<body>
-<div class='wrapper'>
     <div class='pad1'>
-        ${details.fixedTheme ? "" : themePickerTemplate}
+        ${themePicker}
         <h1>${details.pathHtml}</h1>
         <div class='clearfix'>
             ${metricsTemplate(details.metrics.statements, "Statements")}
@@ -179,21 +197,24 @@ function footerTemplate(details: TemplateData): string {
                 at ${html.escape(details.datetime)}
             </div>
         <script src="${html.escape(details.prettify.js)}"></script>
-        <script>
-            window.onload = function () {
-                prettyPrint();
-            };
-        </script>
         <script src="${html.escape(details.sorter.js)}"></script>
         <script src="${html.escape(details.blockNavigation.js)}"></script>
+        <script>
+            window.onload = () => {
+                prettyPrint();
+                addSorting();
+                addBlockNavigation();
+            };
+        </script>
     </body>
 </html>
     `;
 }
 
-function detailTemplate(data: AnnotatedData): string {
+function detailTemplate(data: AnnotatedData, lineHref = (num: number) => `#L${num}`): string {
   const lineNumbers = new Array(data.maxLines).fill(undefined).map((_, i) => i + 1);
-  const lineLink = (num: number) => `<a name='L${num}'></a><a href='#L${num}'>${num}</a>`;
+  const lineLink = (num: number) =>
+    `<a name='L${num}'></a><a href='${html.escape(lineHref(num))}'>${num}</a>`;
   const lineCount = (line: { covered: string | null; hits: number | string }) =>
     `<span class="cline-any cline-${line.covered}">${line.hits}</span>`;
 
@@ -316,6 +337,106 @@ const standardLinkMapper: LinkMapper = {
   },
 };
 
+/** the route of a view in the single-file report, directories end in a slash */
+function singleFileRoute(node: ReportNode): string {
+  const name = node.getQualifiedName();
+  return node.isSummary() && name !== "" ? `${name}/` : name;
+}
+
+/** links between the views of the single-file report, which are hash routes */
+const singleFileLinkMapper: LinkMapper = {
+  getPath(node) {
+    const route = typeof node === "string" ? node : singleFileRoute(node);
+    return `#/${route.split("/").map(encodeURIComponent).join("/")}`;
+  },
+
+  relativePath(_source, target) {
+    return this.getPath(target);
+  },
+
+  assetPath(_node, name) {
+    return name;
+  },
+};
+
+const singleFileMimeTypes: Record<string, string> = {
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+};
+
+function readAsset(name: string): string {
+  return fs.readFileSync(path.resolve(import.meta.dirname, "assets", name), "utf8");
+}
+
+function assetDataUri(name: string): string {
+  const content = fs.readFileSync(path.resolve(import.meta.dirname, "assets", name));
+  const mimeType = singleFileMimeTypes[path.extname(name)];
+  return `data:${mimeType};base64,${content.toString("base64")}`;
+}
+
+/** the inline stylesheet, whose `url()` references become data URIs */
+function singleFileCss(): string {
+  const css = [readAsset("vendor/prettify.css"), readAsset("base.css")]
+    .join("\n")
+    .replace(/url\(([\w.-]+\.(?:png|woff2))\)/g, (_, name: string) => `url(${assetDataUri(name)})`);
+
+  return `/*\n${readAsset("readex-pro-license.txt")}\n*/\n${css}
+.coverage-summary .sorter {
+    background-image: url(${assetDataUri("sort-arrow-sprite.png")});
+}
+.single-file-theme {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+}
+:root[data-single-file-pending] #view {
+    visibility: hidden;
+}
+`;
+}
+
+/** a script's source, safe to place in an inline `<script>` */
+function inlineScript(name: string): string {
+  return `<script>\n${readAsset(name)
+    .replace(/<!--/g, "<\\!--")
+    .replace(/<\/script/gi, "<\\/script")}\n</script>`;
+}
+
+function singleFileHead(details: TemplateData): string {
+  return `
+<head>
+    <title>Code coverage report for ${html.escape(details.entity)}</title>
+    <meta charset="utf-8" />
+    <style>${singleFileCss()}</style>
+    <link rel="shortcut icon" type="image/png" href="${assetDataUri("favicon.png")}" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    ${details.fixedTheme ? "" : inlineScript("theme.js")}
+    <script>
+        /* hides the root view when opening a link to another view */
+        if (location.hash.length > 2) {
+            document.documentElement.dataset.singleFilePending = "";
+        }
+    </script>
+</head>
+    `;
+}
+
+function singleFileFooter(details: TemplateData): string {
+  return `
+                <div class='push'></div><!-- for sticky footer -->
+            </div><!-- /wrapper -->
+            <div class='footer quiet pad2 space-top1 center small'>
+                Code coverage generated by
+                <a href="https://istanbul.js.org/" target="_blank" rel="noopener noreferrer">istanbul</a>
+                at ${html.escape(details.datetime)}
+            </div>
+        ${inlineScript("vendor/prettify.js")}
+        ${inlineScript("sorter.js")}
+        ${inlineScript("block-navigation.js")}
+        ${inlineScript("single-file/router.js")}
+    `;
+}
+
 function fixPct(metrics: CoverageSummary): CoverageSummary {
   (Object.keys(emptyClasses) as MetricKey[]).forEach((key) => {
     metrics[key].pct = 0;
@@ -330,12 +451,20 @@ class HtmlReport extends ReportBase {
   declare date: string;
   declare skipEmpty: boolean | undefined;
   declare theme: HtmlTheme | undefined;
+  declare singleFile: boolean;
+  declare singleFileWriter: ContentWriter | undefined;
 
   constructor(opts: HtmlOptions) {
     super();
 
+    if (opts.singleFile && opts.linkMapper) {
+      throw new Error("The `singleFile` and `linkMapper` html options can't be combined");
+    }
+
     this.verbose = opts.verbose;
-    this.linkMapper = opts.linkMapper || standardLinkMapper;
+    this.singleFile = Boolean(opts.singleFile);
+    this.linkMapper =
+      opts.linkMapper || (this.singleFile ? singleFileLinkMapper : standardLinkMapper);
     this.subdir = opts.subdir || "";
     this.date = new Date().toISOString();
     this.skipEmpty = opts.skipEmpty;
@@ -400,6 +529,11 @@ class HtmlReport extends ReportBase {
   }
 
   onStart(root: ReportNode, context: Context): void {
+    if (this.singleFile) {
+      this.startSingleFile(root, context);
+      return;
+    }
+
     const assetHeaders: Record<string, string> = {
       ".js": "/* eslint-disable */\n",
     };
@@ -424,16 +558,51 @@ class HtmlReport extends ReportBase {
     });
   }
 
-  onSummary(node: ReportNode, context: Context): void {
-    const linkMapper = this.linkMapper;
+  /** writes everything but the view tags, so the root paints before they are parsed */
+  startSingleFile(root: ReportNode, context: Context): void {
     const templateData = this.getTemplateData();
+    this.fillTemplate(root, templateData, context);
+
+    const cw = this.getWriter(context).writeFile("index.html");
+    this.singleFileWriter = cw;
+
+    const themePicker = this.theme
+      ? ""
+      : `<div class="single-file-theme">${themePickerTemplate}</div>
+         <script>initThemePicker();</script>`;
+
+    cw.write(`
+<!doctype html>
+<html ${htmlAttributes(templateData)}>
+${singleFileHead(templateData)}
+<body>
+<div class='wrapper'>
+    ${themePicker}
+    <div id="view">${this.renderSummaryView(root, context, templateData)}</div>
+`);
+    cw.write(singleFileFooter(templateData));
+  }
+
+  writeViewTag(node: ReportNode, entity: string, view: string): void {
+    const id = html.escape(`view:${singleFileRoute(node)}`);
+    const title = html.escape(`Code coverage report for ${entity}`);
+    const content = gzipSync(view).toString("base64");
+
+    this.singleFileWriter!.write(
+      `<script type="application/gzip+base64" id="${id}" data-title="${title}">${content}</script>\n`,
+    );
+  }
+
+  renderSummaryView(node: ReportNode, context: Context, templateData: TemplateData): string {
+    return viewHeaderTemplate(templateData) + this.renderSummaryTable(node, context);
+  }
+
+  renderSummaryTable(node: ReportNode, context: Context): string {
+    const linkMapper = this.linkMapper;
     const children = node.getChildren();
     const skipEmpty = this.skipEmpty;
+    let table = summaryTableHeader;
 
-    this.fillTemplate(node, templateData, context);
-    const cw = this.getWriter(context).writeFile(linkMapper.getPath(node));
-    cw.write(headerTemplate(templateData));
-    cw.write(summaryTableHeader);
     children.forEach((child) => {
       const metrics = child.getCoverageSummary()!;
       const isEmpty = metrics.isEmpty();
@@ -454,25 +623,59 @@ class HtmlReport extends ReportBase {
         file: child.getRelativeName(),
         output: linkMapper.relativePath(node, child),
       };
-      cw.write(summaryLineTemplate(data) + "\n");
+      table += summaryLineTemplate(data) + "\n";
     });
-    cw.write(summaryTableFooter);
+
+    return table + summaryTableFooter;
+  }
+
+  renderDetailTable(node: ReportNode, context: Context): string {
+    const annotated = annotator(node.getFileCoverage(), context);
+    const lineHref = this.singleFile
+      ? (num: number) => `${this.linkMapper.getPath(node)}:L${num}`
+      : undefined;
+
+    return `<pre><table class="coverage">\n${detailTemplate(annotated, lineHref)}</table></pre>\n`;
+  }
+
+  onSummary(node: ReportNode, context: Context): void {
+    const templateData = this.getTemplateData();
+    this.fillTemplate(node, templateData, context);
+
+    if (this.singleFile) {
+      const view = this.renderSummaryView(node, context, templateData);
+      this.writeViewTag(node, templateData.entity, view);
+      return;
+    }
+
+    const cw = this.getWriter(context).writeFile(this.linkMapper.getPath(node));
+    cw.write(headerTemplate(templateData));
+    cw.write(this.renderSummaryTable(node, context));
     cw.write(footerTemplate(templateData));
     cw.close();
   }
 
   onDetail(node: ReportNode, context: Context): void {
-    const linkMapper = this.linkMapper;
     const templateData = this.getTemplateData();
-
     this.fillTemplate(node, templateData, context);
-    const cw = this.getWriter(context).writeFile(linkMapper.getPath(node));
+
+    if (this.singleFile) {
+      const view = viewHeaderTemplate(templateData) + this.renderDetailTable(node, context);
+      this.writeViewTag(node, templateData.entity, view);
+      return;
+    }
+
+    const cw = this.getWriter(context).writeFile(this.linkMapper.getPath(node));
     cw.write(headerTemplate(templateData));
-    cw.write('<pre><table class="coverage">\n');
-    cw.write(detailTemplate(annotator(node.getFileCoverage(), context)));
-    cw.write("</table></pre>\n");
+    cw.write(this.renderDetailTable(node, context));
     cw.write(footerTemplate(templateData));
     cw.close();
+  }
+
+  onEnd(): void {
+    this.singleFileWriter?.write("</body>\n</html>\n");
+    this.singleFileWriter?.close();
+    this.singleFileWriter = undefined;
   }
 }
 

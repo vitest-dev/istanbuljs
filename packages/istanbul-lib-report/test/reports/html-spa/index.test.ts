@@ -106,6 +106,12 @@ describe("html-spa", () => {
           },
           {
             type: "copy",
+            source: path.join(import.meta.dirname, "../../../src/reports/html/assets/init.js"),
+            dest: "./init.js",
+            header: "/* eslint-disable */\n",
+          },
+          {
+            type: "copy",
             source: path.join(
               import.meta.dirname,
               "../../../src/reports/html/assets/readex-pro-license.txt",

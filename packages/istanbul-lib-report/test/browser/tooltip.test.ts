@@ -34,7 +34,7 @@ describe("tooltip.js", () => {
         "</pre>",
     );
     code = document.querySelector("pre")!;
-    new Function(tooltipSource)();
+    new Function(`${tooltipSource}\naddTooltips();`)();
   });
 
   afterEach(() => {
@@ -135,7 +135,7 @@ describe("tooltip.js", () => {
       '<pre class="prettyprint"><span class="cstat-no" title="&lt;b&gt;x&lt;/b&gt;" >x</span></pre>',
     );
     code = document.querySelector("pre")!;
-    new Function(tooltipSource)();
+    new Function(`${tooltipSource}\naddTooltips();`)();
 
     await userEvent.click(span("cstat-no"));
 

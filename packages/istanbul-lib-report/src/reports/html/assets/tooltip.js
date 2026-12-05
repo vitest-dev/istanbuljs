@@ -1,12 +1,16 @@
 // Turns the `title` of each coverage annotation in the code view into a popover that opens
 // on click, or with Enter or Space when the annotation has focus. Without JavaScript, or in
-// a browser without popovers, the native `title` stays.
-(function init() {
-  const code = document.querySelector("pre.prettyprint");
+// a browser without popovers, the native `title` stays. Enables the tooltips for `root`, the
+// returned function disables them.
+function addTooltips(root = document) {
+  const code = root.querySelector("pre.prettyprint");
 
   if (!code || !HTMLElement.prototype.hasOwnProperty("popover")) {
-    return;
+    return () => {};
   }
+
+  const controller = new AbortController();
+  const { signal } = controller;
 
   const popoverId = "coverage-tooltip";
 
@@ -125,31 +129,43 @@
     dismissed = null;
   }
 
-  code.addEventListener("click", (event) => {
-    const el = event.target.closest("[tabindex][data-tooltip]");
+  code.addEventListener(
+    "click",
+    (event) => {
+      const el = event.target.closest("[tabindex][data-tooltip]");
 
-    // leaves selecting code alone
-    if (!el || !getSelection().isCollapsed) {
-      dismissed = null;
-      return;
-    }
+      // leaves selecting code alone
+      if (!el || !getSelection().isCollapsed) {
+        dismissed = null;
+        return;
+      }
 
-    toggle(el, event.target, event.detail === 0 ? undefined : event.clientX);
-  });
+      toggle(el, event.target, event.detail === 0 ? undefined : event.clientX);
+    },
+    { signal },
+  );
 
-  code.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && event.target.matches("[tabindex]")) {
-      event.preventDefault();
-      toggle(event.target, event.target);
-    }
-  });
+  code.addEventListener(
+    "keydown",
+    (event) => {
+      if ((event.key === "Enter" || event.key === " ") && event.target.matches("[tabindex]")) {
+        event.preventDefault();
+        toggle(event.target, event.target);
+      }
+    },
+    { signal },
+  );
 
   // moving the focus to another annotation, e.g. with Tab or block navigation, closes it
-  code.addEventListener("focusin", (event) => {
-    if (current && event.target !== current && popover.matches(":popover-open")) {
-      popover.hidePopover();
-    }
-  });
+  code.addEventListener(
+    "focusin",
+    (event) => {
+      if (current && event.target !== current && popover.matches(":popover-open")) {
+        popover.hidePopover();
+      }
+    },
+    { signal },
+  );
 
   close.addEventListener("click", () => {
     popover.hidePopover();
@@ -173,6 +189,11 @@
     }
   };
 
-  addEventListener("scroll", follow, { capture: true, passive: true });
-  addEventListener("resize", follow, { passive: true });
-})();
+  addEventListener("scroll", follow, { capture: true, passive: true, signal });
+  addEventListener("resize", follow, { passive: true, signal });
+
+  return () => {
+    controller.abort();
+    popover.remove();
+  };
+}

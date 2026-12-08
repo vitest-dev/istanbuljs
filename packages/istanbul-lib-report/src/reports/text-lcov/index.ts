@@ -3,12 +3,10 @@
  Copyrights licensed under the New BSD License. See the accompanying LICENSE file for terms.
  */
 import LcovOnly from "../lcovonly/index";
+import type { LcovOnlyOptions } from "../lcovonly/index";
 
 /** options accepted by {@link TextLcov}, `file` is always the console */
-export interface TextLcovOptions {
-  /** the project root used to relativize file paths, defaults to `process.cwd()` */
-  projectRoot?: string;
-}
+export interface TextLcovOptions extends Omit<LcovOnlyOptions, "file"> {}
 
 class TextLcov extends LcovOnly {
   constructor(opts?: TextLcovOptions) {

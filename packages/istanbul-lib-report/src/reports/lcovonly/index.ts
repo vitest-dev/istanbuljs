@@ -6,6 +6,7 @@ import path from "node:path";
 
 import type { ContentWriter, Context, ReportNode } from "../../index";
 import ReportBase from "../../report-base";
+import { writeMcdc } from "./mcdc";
 
 /** options accepted by {@link LcovOnlyReport} */
 export interface LcovOnlyOptions {
@@ -13,11 +14,18 @@ export interface LcovOnlyOptions {
   file?: string;
   /** the project root used to relativize file paths, defaults to `process.cwd()` */
   projectRoot?: string;
+  /**
+   * whether to write the MC/DC records (`MCDC`, `MCF` and `MCH`) of the files that have
+   * MC/DC data, defaults to `true`. They are in the format of LCOV 2.2 and later, which
+   * older LCOV consumers may not accept.
+   */
+  mcdc?: boolean;
 }
 
 class LcovOnlyReport extends ReportBase {
   declare file: string;
   declare projectRoot: string;
+  declare mcdc: boolean;
   declare contentWriter: ContentWriter | null;
 
   constructor(opts?: LcovOnlyOptions) {
@@ -25,6 +33,7 @@ class LcovOnlyReport extends ReportBase {
     opts = opts || {};
     this.file = opts.file || "lcov.info";
     this.projectRoot = opts.projectRoot || process.cwd();
+    this.mcdc = opts.mcdc ?? true;
     this.contentWriter = null;
   }
 
@@ -32,7 +41,7 @@ class LcovOnlyReport extends ReportBase {
     this.contentWriter = context.writer.writeFile(this.file);
   }
 
-  onDetail(node: ReportNode): void {
+  onDetail(node: ReportNode, context: Context): void {
     const fc = node.getFileCoverage();
     const writer = this.contentWriter!;
     const functions = fc.f;
@@ -79,6 +88,12 @@ class LcovOnlyReport extends ReportBase {
     });
     writer.println("BRF:" + summary.branches.total);
     writer.println("BRH:" + summary.branches.covered);
+
+    if (this.mcdc && fc.decisionMap) {
+      const { found, hit } = writeMcdc(writer, fc, context);
+      writer.println("MCF:" + found);
+      writer.println("MCH:" + hit);
+    }
     writer.println("end_of_record");
   }
 

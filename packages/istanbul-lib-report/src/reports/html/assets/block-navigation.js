@@ -1,6 +1,6 @@
 var jumpToCode = (function init() {
   // Classes of code we would like to highlight in the file view
-  var missingCoverageClasses = [".cbranch-no", ".cstat-no", ".fstat-no"];
+  var missingCoverageClasses = [".cbranch-no", ".cstat-no", ".fstat-no", ".cmcdc-no"];
 
   // Elements to highlight in the file listing view
   var fileListingElements = ["td.pct.low"];

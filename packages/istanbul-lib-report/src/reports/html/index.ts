@@ -16,6 +16,9 @@ import type { AnnotatedData } from "./annotator";
 /** the four coverage metrics reported per node */
 type MetricKey = "statements" | "branches" | "functions" | "lines";
 
+/** the class of each metric of a summary row, `mcdc` when the row has MC/DC data */
+type ReportClasses = Record<MetricKey, string> & { mcdc?: string };
+
 /** maps report nodes to output paths, see the html report's `linkMapper` option */
 export interface LinkMapper {
   getPath(node: ReportNode | string): string;
@@ -62,10 +65,12 @@ interface TemplateData {
 
 /** data for a single row of a summary page */
 interface SummaryLineData {
-  reportClasses: Record<MetricKey, string>;
+  reportClasses: ReportClasses;
   metrics: CoverageSummary;
   file: string;
   output: string;
+  /** whether the table has MC/DC columns */
+  mcdc: boolean;
 }
 
 /** narrows a possibly-`"Unknown"` pct before handing it to `classForPercent` */
@@ -153,6 +158,7 @@ ${htmlHead(details)}
             ${metricsTemplate(details.metrics.branches, "Branches")}
             ${metricsTemplate(details.metrics.functions, "Functions")}
             ${metricsTemplate(details.metrics.lines, "Lines")}
+            ${details.metrics.mcdc ? metricsTemplate(details.metrics.mcdc, "MC/DC") : ""}
             ${skipTemplate(details.metrics)}
         </div>
         <p class="quiet">
@@ -206,28 +212,35 @@ function detailTemplate(data: AnnotatedData): string {
     "</tr>",
   ].join("");
 }
-const summaryTableHeader = [
-  '<div class="pad1">',
-  '<table class="coverage-summary">',
-  "<thead>",
-  "<tr>",
-  '   <th data-col="file" data-fmt="html" data-html="true" class="file">File</th>',
-  '   <th data-col="pic" data-type="number" data-fmt="html" data-html="true" class="pic"></th>',
-  '   <th data-col="statements" data-type="number" data-fmt="pct" class="pct">Statements</th>',
-  '   <th data-col="statements_raw" data-type="number" data-fmt="html" class="abs"></th>',
-  '   <th data-col="branches" data-type="number" data-fmt="pct" class="pct">Branches</th>',
-  '   <th data-col="branches_raw" data-type="number" data-fmt="html" class="abs"></th>',
-  '   <th data-col="functions" data-type="number" data-fmt="pct" class="pct">Functions</th>',
-  '   <th data-col="functions_raw" data-type="number" data-fmt="html" class="abs"></th>',
-  '   <th data-col="lines" data-type="number" data-fmt="pct" class="pct">Lines</th>',
-  '   <th data-col="lines_raw" data-type="number" data-fmt="html" class="abs"></th>',
-  "</tr>",
-  "</thead>",
-  "<tbody>",
-].join("\n");
+const summaryTableHeader = (mcdc: boolean): string =>
+  [
+    '<div class="pad1">',
+    '<table class="coverage-summary">',
+    "<thead>",
+    "<tr>",
+    '   <th data-col="file" data-fmt="html" data-html="true" class="file">File</th>',
+    '   <th data-col="pic" data-type="number" data-fmt="html" data-html="true" class="pic"></th>',
+    '   <th data-col="statements" data-type="number" data-fmt="pct" class="pct">Statements</th>',
+    '   <th data-col="statements_raw" data-type="number" data-fmt="html" class="abs"></th>',
+    '   <th data-col="branches" data-type="number" data-fmt="pct" class="pct">Branches</th>',
+    '   <th data-col="branches_raw" data-type="number" data-fmt="html" class="abs"></th>',
+    '   <th data-col="functions" data-type="number" data-fmt="pct" class="pct">Functions</th>',
+    '   <th data-col="functions_raw" data-type="number" data-fmt="html" class="abs"></th>',
+    '   <th data-col="lines" data-type="number" data-fmt="pct" class="pct">Lines</th>',
+    '   <th data-col="lines_raw" data-type="number" data-fmt="html" class="abs"></th>',
+    ...(mcdc
+      ? [
+          '   <th data-col="mcdc" data-type="number" data-fmt="pct" class="pct">MC/DC</th>',
+          '   <th data-col="mcdc_raw" data-type="number" data-fmt="html" class="abs"></th>',
+        ]
+      : []),
+    "</tr>",
+    "</thead>",
+    "<tbody>",
+  ].join("\n");
 
 function summaryLineTemplate(details: SummaryLineData): string {
-  const { reportClasses, metrics, file, output } = details;
+  const { reportClasses, metrics, file, output, mcdc } = details;
   const percentGraph = (pct: Totals["pct"]): string => {
     if (typeof pct !== "number" || !isFinite(pct)) {
       return "";
@@ -244,9 +257,13 @@ function summaryLineTemplate(details: SummaryLineData): string {
       `<div class="cover-empty" style="width: ${100 - pct}%"></div>`,
     ].join("");
   };
-  const summaryType = (type: MetricKey, showGraph = false): string[] => {
+  const summaryType = (type: MetricKey | "mcdc", showGraph = false): string[] => {
     const info = metrics[type];
     const reportClass = reportClasses[type];
+    if (!info) {
+      // a file without MC/DC data, e.g. not instrumented with `mcdc`
+      return [`<td data-value="" class="pct"></td>`, `<td data-value="" class="abs"></td>`];
+    }
     const result = [
       `<td data-value="${info.pct}" class="pct ${reportClass}">${info.pct}%</td>`,
       `<td data-value="${info.total}" class="abs ${reportClass}">${info.covered}/${info.total}</td>`,
@@ -274,6 +291,7 @@ function summaryLineTemplate(details: SummaryLineData): string {
       summaryType("branches"),
       summaryType("functions"),
       summaryType("lines"),
+      mcdc ? summaryType("mcdc") : [],
       "</tr>\n",
     )
     .join("\n\t");
@@ -320,6 +338,9 @@ function fixPct(metrics: CoverageSummary): CoverageSummary {
   (Object.keys(emptyClasses) as MetricKey[]).forEach((key) => {
     metrics[key].pct = 0;
   });
+  if (metrics.mcdc) {
+    metrics.mcdc.pct = 0;
+  }
   return metrics;
 }
 
@@ -429,26 +450,30 @@ class HtmlReport extends ReportBase {
     const templateData = this.getTemplateData();
     const children = node.getChildren();
     const skipEmpty = this.skipEmpty;
+    // the MC/DC columns are only shown when there is MC/DC data
+    const mcdc = !!node.getCoverageSummary()!.mcdc;
 
     this.fillTemplate(node, templateData, context);
     const cw = this.getWriter(context).writeFile(linkMapper.getPath(node));
     cw.write(headerTemplate(templateData));
-    cw.write(summaryTableHeader);
+    cw.write(summaryTableHeader(mcdc));
     children.forEach((child) => {
       const metrics = child.getCoverageSummary()!;
       const isEmpty = metrics.isEmpty();
       if (skipEmpty && isEmpty) {
         return;
       }
-      const reportClasses = isEmpty
-        ? emptyClasses
+      const reportClasses: ReportClasses = isEmpty
+        ? { ...emptyClasses, mcdc: "empty" }
         : {
             statements: classForPercent(context, "statements", metrics.statements.pct),
             lines: classForPercent(context, "lines", metrics.lines.pct),
             functions: classForPercent(context, "functions", metrics.functions.pct),
             branches: classForPercent(context, "branches", metrics.branches.pct),
+            mcdc: metrics.mcdc && classForPercent(context, "mcdc", metrics.mcdc.pct),
           };
       const data = {
+        mcdc,
         metrics: isEmpty ? fixPct(metrics) : metrics,
         reportClasses,
         file: child.getRelativeName(),

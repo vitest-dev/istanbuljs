@@ -29,6 +29,7 @@
   --color-highlighted: light-dark(rgba(213, 57, 62, 0.6), rgba(241, 65, 88, 0.6));
   --color-branch-no: var(--color-text);
   --color-branch-no-bg: light-dark(rgba(234, 179, 8, 0.4), rgba(234, 179, 8, 0.4));
+  --color-mcdc-no: light-dark(#8e4ec6, #bf7af0);
   --color-missing-if: light-dark(#f9b44e, #16171d);
   --color-missing-if-bg: light-dark(#16171d, #f9b44e);
   --color-skip: var(--color-text);
@@ -83,6 +84,7 @@
   --color-highlighted: #c21f39;
   --color-branch-no: #111;
   --color-branch-no-bg: yellow;
+  --color-mcdc-no: #7a2fd0;
   --color-missing-if: yellow;
   --color-missing-if-bg: #333;
   --color-skip: #111;
@@ -349,6 +351,13 @@ table.coverage td span.cline-any {
 .cbranch-no {
   background: var(--color-branch-no-bg) !important;
   color: var(--color-branch-no);
+}
+/* condition without an MC/DC independence pair: underlined, as it often shares its range
+   with a branch */
+.cmcdc-no {
+  text-decoration: underline wavy var(--color-mcdc-no);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
 }
 /* dark red */
 .red.solid,

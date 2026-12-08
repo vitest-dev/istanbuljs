@@ -1,6 +1,11 @@
 import type { EncodedSourceMap } from "@jridgewell/trace-mapping";
 import { classes } from "@vitest/istanbul-lib-coverage";
-import type { FileCoverageData, FunctionMapping, Range } from "@vitest/istanbul-lib-coverage";
+import type {
+  DecisionMapping,
+  FileCoverageData,
+  FunctionMapping,
+  Range,
+} from "@vitest/istanbul-lib-coverage";
 
 /**
  * an input source map, mapping the code being instrumented back to its
@@ -14,24 +19,6 @@ export type InputSourceMap = EncodedSourceMap;
  */
 export interface SourceCoverageData extends FileCoverageData {
   inputSourceMap?: InputSourceMap;
-  /** MC/DC decisions; only present when `mcdc` is enabled */
-  decisionMap?: Record<string, DecisionMapping>;
-  /** hit counts of the MC/DC test vectors of each decision; only present when `mcdc` is enabled */
-  d?: Record<string, number[]>;
-}
-
-/** metadata for a single MC/DC decision in the instrumented source */
-export interface DecisionMapping {
-  /** location of the whole decision */
-  loc: Range;
-  /** locations of the conditions of the decision, in evaluation order */
-  conditions: Range[];
-  /**
-   * the test vectors the decision can evaluate, indexed like the hit counts.
-   * One character per condition: `T` (truthy), `F` (falsy) or `-` (not evaluated).
-   * The outcome of the decision is the value of the last evaluated condition.
-   */
-  vectors: string[];
 }
 
 function cloneLocation(loc?: Range | null): Range {
@@ -61,7 +48,7 @@ class SourceCoverage extends classes.FileCoverage {
   meta: { last: { s: number; f: number; b: number; d: number } };
 
   constructor(pathOrObj: string | FileCoverageData, mcdc = false) {
-    super(pathOrObj);
+    super(pathOrObj, false, mcdc);
     this.meta = {
       last: {
         s: 0,
@@ -70,10 +57,6 @@ class SourceCoverage extends classes.FileCoverage {
         d: 0,
       },
     };
-    if (mcdc) {
-      this.data.decisionMap = {};
-      this.data.d = {};
-    }
   }
 
   newStatement(loc: Range): number {
@@ -192,4 +175,5 @@ class SourceCoverage extends classes.FileCoverage {
   }
 }
 
+export type { DecisionMapping };
 export { SourceCoverage };

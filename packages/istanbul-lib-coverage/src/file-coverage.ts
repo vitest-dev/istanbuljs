@@ -36,6 +36,27 @@ export interface BranchMapping {
   line: number;
 }
 
+/** metadata for a single MC/DC decision in the instrumented source */
+export interface DecisionMapping {
+  /** location of the whole decision */
+  loc: Range;
+  /** locations of the conditions of the decision, in evaluation order */
+  conditions: Range[];
+  /**
+   * the test vectors the decision can evaluate, indexed like the hit counts.
+   * One character per condition: `T` (truthy), `F` (falsy) or `-` (not evaluated).
+   * The outcome of the decision is the value of the last evaluated condition.
+   */
+  vectors: string[];
+}
+
+/**
+ * indices of two hit test vectors that show a condition independently affects the
+ * outcome of its decision: the first one where the condition is falsy, the second one
+ * where it is truthy
+ */
+export type IndependencePair = [falsy: number, truthy: number];
+
 /**
  * Raw, JSON-serializable coverage data for a single file, as produced by the
  * istanbul instrumenter or coverage tooling.
@@ -50,6 +71,10 @@ export interface FileCoverageData {
   b: Record<string, number[]>;
   /** hit counts for logical branch truthiness; only present when reportLogic is enabled */
   bT?: Record<string, number[]>;
+  /** MC/DC decisions; only present when `mcdc` is enabled */
+  decisionMap?: Record<string, DecisionMapping>;
+  /** hit counts of the MC/DC test vectors of each decision; only present when `mcdc` is enabled */
+  d?: Record<string, number[]>;
   /** marks coverage produced by the `--all` option (empty placeholder coverage) */
   all?: boolean;
 }
@@ -65,7 +90,7 @@ export interface Coverage {
 type Hits = number | number[];
 
 // returns a data object that represents empty coverage
-function emptyCoverage(filePath: string, reportLogic: boolean): FileCoverageData {
+function emptyCoverage(filePath: string, reportLogic: boolean, mcdc: boolean): FileCoverageData {
   const cov: FileCoverageData = {
     path: filePath,
     statementMap: {},
@@ -76,6 +101,10 @@ function emptyCoverage(filePath: string, reportLogic: boolean): FileCoverageData
     b: {},
   };
   if (reportLogic) cov.bT = {};
+  if (mcdc) {
+    cov.decisionMap = {};
+    cov.d = {};
+  }
   return cov;
 }
 
@@ -228,6 +257,8 @@ const mergeProp = <H extends Hits, T>(
   bHits: Record<string, H>,
   bMap: Record<string, T>,
   itemKey: (item: T) => string = keyFromLoc as unknown as (item: T) => string,
+  // whether an unmatched item gets the hits of the nearest item containing it
+  useContainers = true,
 ): [Record<string, H>, Record<string, T>] => {
   let hasUnknownEndColumns = false;
 
@@ -259,7 +290,7 @@ const mergeProp = <H extends Hits, T>(
     const bValue = bItems[key];
     if (!bValue) {
       // not an identified range in b, but might be contained by one
-      aItemHits = addNearestContainerHits(aItem, aItemHits, bMap, bHits);
+      if (useContainers) aItemHits = addNearestContainerHits(aItem, aItemHits, bMap, bHits);
     } else {
       // is an identified range in b, so add the hits together
       aItemHits = addHits(aItemHits, bValue[0]);
@@ -271,8 +302,8 @@ const mergeProp = <H extends Hits, T>(
     let bItemHits = bValue[0];
     const bItem = bValue[1];
     if (mergedItems[key]) continue;
-    // not an identified range in b, but might be contained by one
-    bItemHits = addNearestContainerHits(bItem, bItemHits, aMap, aHits);
+    // not an identified range in a, but might be contained by one
+    if (useContainers) bItemHits = addNearestContainerHits(bItem, bItemHits, aMap, aHits);
     mergedItems[key] = [bItemHits, bItem];
   }
 
@@ -286,6 +317,44 @@ const mergeProp = <H extends Hits, T>(
 
   return [hits as Record<string, H>, map];
 };
+
+// the outcome of a test vector is the value of its last evaluated condition
+const outcomeOf = (vector: string): string => vector.replace(/-+$/, "").slice(-1);
+
+/**
+ * finds an independence pair for each condition of a decision from the hits of its test
+ * vectors, or `null` for the conditions that have none.
+ *
+ * Two vectors are an independence pair of a condition when the condition is falsy in one
+ * and truthy in the other, the outcome differs, and every other condition evaluated in
+ * both vectors has the same value. A condition that short-circuiting skipped in either
+ * vector (`-`) may have any value.
+ */
+function findIndependencePairs(
+  decision: DecisionMapping,
+  hits: number[],
+): (IndependencePair | null)[] {
+  const { vectors } = decision;
+  const hit = vectors.map((_, i) => i).filter((i) => hits[i] > 0);
+
+  return decision.conditions.map((_, condition) => {
+    for (const f of hit) {
+      if (vectors[f][condition] !== "F") continue;
+
+      for (const t of hit) {
+        if (vectors[t][condition] !== "T") continue;
+        if (outcomeOf(vectors[f]) === outcomeOf(vectors[t])) continue;
+
+        const others = [...vectors[f]].every((value, i) => {
+          const other = vectors[t][i];
+          return i === condition || value === "-" || other === "-" || value === other;
+        });
+        if (others) return [f, t];
+      }
+    }
+    return null;
+  });
+}
 
 const ANONYMOUS_FN_NAME = /^\(anonymous_(\d+)\)$/;
 
@@ -335,6 +404,8 @@ function renameConflictingFns(fnMap: Record<string, FunctionMapping>) {
  * * `s` - hit counts for statements
  * * `f` - hit count for functions
  * * `b` - hit count for branches
+ * * `decisionMap` - map of MC/DC decision metadata keyed by decision index, when enabled
+ * * `d` - hit counts for the test vectors of MC/DC decisions, when enabled
  */
 class FileCoverage {
   data: FileCoverageData;
@@ -347,6 +418,8 @@ class FileCoverage {
   declare readonly f: Record<string, number>;
   declare readonly b: Record<string, number[]>;
   declare readonly bT: Record<string, number[]> | undefined;
+  declare readonly decisionMap: Record<string, DecisionMapping> | undefined;
+  declare readonly d: Record<string, number[]> | undefined;
   declare readonly all: boolean | undefined;
 
   /**
@@ -354,13 +427,19 @@ class FileCoverage {
    * @param pathOrObj is a string that initializes
    * and empty coverage object with the specified file path or a data object that
    * has all the required properties for a file coverage object.
+   * @param reportLogic whether empty coverage tracks logical branch truthiness
+   * @param mcdc whether empty coverage tracks MC/DC decisions
    */
-  constructor(pathOrObj?: string | FileCoverage | FileCoverageData, reportLogic = false) {
+  constructor(
+    pathOrObj?: string | FileCoverage | FileCoverageData,
+    reportLogic = false,
+    mcdc = false,
+  ) {
     if (!pathOrObj) {
       throw new Error("Coverage must be initialized with a path or an object");
     }
     if (typeof pathOrObj === "string") {
-      this.data = emptyCoverage(pathOrObj, reportLogic);
+      this.data = emptyCoverage(pathOrObj, reportLogic, mcdc);
     } else if (isFileCoverage(pathOrObj)) {
       this.data = pathOrObj.data;
     } else if (typeof pathOrObj === "object") {
@@ -493,6 +572,36 @@ class FileCoverage {
       );
       this.data.bT = bT;
     }
+
+    // MC/DC decisions are optional too. Only decisions with the same location and test
+    // vectors are the same decision, and the hits of other decisions can't be added to
+    // theirs.
+    if (this.decisionMap || other.decisionMap) {
+      const [d, decisionMap] = mergeProp(
+        this.d ?? {},
+        this.decisionMap ?? {},
+        other.d ?? {},
+        other.decisionMap ?? {},
+        (x: DecisionMapping) => `${x.vectors.join(",")}|${keyFromLoc(x.loc)}`,
+        false,
+      );
+      this.data.d = d;
+      this.data.decisionMap = decisionMap;
+    }
+  }
+
+  /**
+   * returns an independence pair for each condition of each MC/DC decision, or `null` for
+   * the conditions that have none. Keyed by decision index.
+   */
+  getIndependencePairs(): Record<string, (IndependencePair | null)[]> {
+    const decisions = this.decisionMap ?? {};
+    const hits = this.d ?? {};
+    const ret: Record<string, (IndependencePair | null)[]> = {};
+    Object.entries(decisions).forEach(([k, decision]) => {
+      ret[k] = findIndependencePairs(decision, hits[k] ?? []);
+    });
+    return ret;
   }
 
   computeSimpleTotals(property: "getLineCoverage" | "s" | "f"): Totals {
@@ -510,6 +619,18 @@ class FileCoverage {
       skipped: 0,
       pct: percent(covered, total),
     };
+  }
+
+  /** totals of the MC/DC conditions, covered when they have an independence pair */
+  computeMcdcTotals(): Totals {
+    const ret: Totals = { total: 0, covered: 0, skipped: 0, pct: 0 };
+
+    Object.values(this.getIndependencePairs()).forEach((pairs) => {
+      ret.covered += pairs.filter((pair) => pair !== null).length;
+      ret.total += pairs.length;
+    });
+    ret.pct = percent(ret.covered, ret.total);
+    return ret;
   }
 
   computeBranchTotals(property: "b" | "bT"): Totals {
@@ -549,6 +670,9 @@ class FileCoverage {
         branchesTrue[bT].fill(0);
       });
     }
+    if (this.d) {
+      Object.values(this.d).forEach((vectors) => vectors.fill(0));
+    }
   }
 
   /**
@@ -567,6 +691,9 @@ class FileCoverage {
     if (this.bT) {
       ret.branchesTrue = this.computeBranchTotals("bT");
     }
+    if (this.decisionMap) {
+      ret.mcdc = this.computeMcdcTotals();
+    }
     return new CoverageSummary(ret);
   }
 }
@@ -581,6 +708,8 @@ dataProperties(FileCoverage, [
   "f",
   "b",
   "bT",
+  "decisionMap",
+  "d",
   "all",
 ]);
 
@@ -604,4 +733,5 @@ export {
   findNearestContainer,
   addHits,
   addNearestContainerHits,
+  findIndependencePairs,
 };

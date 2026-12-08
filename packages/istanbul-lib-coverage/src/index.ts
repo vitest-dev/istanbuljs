@@ -25,8 +25,10 @@ export type { FileCoverage } from "./file-coverage";
 export type {
   BranchMapping,
   Coverage,
+  DecisionMapping,
   FileCoverageData,
   FunctionMapping,
+  IndependencePair,
   Location,
   Range,
 } from "./file-coverage";

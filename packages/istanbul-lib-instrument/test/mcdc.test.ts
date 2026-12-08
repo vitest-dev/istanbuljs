@@ -1,3 +1,4 @@
+import { createFileCoverage } from "@vitest/istanbul-lib-coverage";
 import { describe, expect, it } from "vitest";
 
 import Instrumenter from "../src/instrumenter";
@@ -119,6 +120,9 @@ describe("decision data", () => {
     expect(fileCoverage().d).toEqual({ 0: [0, 0, 1, 1, 0] });
     // 100% branch coverage, but no condition has an independence pair
     expect(vectors).toEqual({ 0: { "T-F": 1, FTT: 1 } });
+    expect(createFileCoverage(fileCoverage()).getIndependencePairs()).toEqual({
+      0: [null, null, null],
+    });
   });
 
   // each shape is evaluated with all combinations of truthy and falsy conditions, and the

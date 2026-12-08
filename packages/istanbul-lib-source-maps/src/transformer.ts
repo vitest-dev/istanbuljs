@@ -7,6 +7,7 @@ import * as libCoverage from "@vitest/istanbul-lib-coverage";
 import type { CoverageMap, FileCoverage, Location, Range } from "@vitest/istanbul-lib-coverage";
 import { createDebug } from "obug";
 
+import { getConditionMapping } from "./condition-mapping";
 import getMapping from "./get-mapping";
 import type { Mapping } from "./get-mapping";
 import { MappedCoverage } from "./mapped";
@@ -36,6 +37,11 @@ export interface SourceMapTransformerOptions {
   getMapping?: GetMapping;
 }
 
+/** whether `a` is before `b` */
+function isBefore(a: Location, b: Location): boolean {
+  return a.line < b.line || (a.line === b.line && a.column < b.column);
+}
+
 /** a partial position whose members may be missing entirely */
 type PartialPosition = Partial<Location> & { end?: unknown };
 
@@ -43,11 +49,14 @@ export class SourceMapTransformer {
   finder: SourceMapFinder;
   baseDir: string;
   resolveMapping: GetMapping;
+  /** maps the conditions of MC/DC decisions, with `getMapping` when it's given */
+  resolveConditionMapping: GetMapping;
 
   constructor(finder: SourceMapFinder, opts: SourceMapTransformerOptions = {}) {
     this.finder = finder;
     this.baseDir = opts.baseDir || process.cwd();
     this.resolveMapping = opts.getMapping || getMapping;
+    this.resolveConditionMapping = opts.getMapping || getConditionMapping;
   }
 
   processFile(
@@ -56,6 +65,13 @@ export class SourceMapTransformer {
     coverageMapper: (source: string) => MappedCoverage,
   ): boolean {
     let changes = 0;
+
+    if (fc.decisionMap) {
+      // the coverage of each original source tracks MC/DC decisions too, even when none
+      // of the decisions can be mapped into it
+      const mapper = coverageMapper;
+      coverageMapper = (source) => mapper(source).withDecisions();
+    }
 
     Object.entries(fc.statementMap).forEach(([s, loc]) => {
       const hits = fc.s[s];
@@ -131,6 +147,56 @@ export class SourceMapTransformer {
           mappedHits,
         );
       }
+    });
+
+    Object.entries(fc.decisionMap ?? {}).forEach(([d, decisionMeta]) => {
+      const hits = fc.d?.[d] ?? [];
+      const conditions: Range[] = [];
+      let source: string | undefined;
+
+      // A decision is reported by its conditions, so each of them must map to the same
+      // source, in the order of the generated code and without overlapping the next one.
+      // Conditions mapped into each other or to the same location are from code that a
+      // transpiler added, e.g. `a.x ??= b` lowered to `a.x !== null && a.x !== void 0 ? …`.
+      for (const loc of decisionMeta.conditions) {
+        const mapping = this.resolveConditionMapping(sourceMap, loc, fc.path);
+        if (!mapping || (source && mapping.source !== source)) return;
+
+        const previous = conditions[conditions.length - 1];
+        if (
+          previous &&
+          (!isBefore(previous.start, mapping.loc.start) ||
+            isBefore(mapping.loc.start, previous.end))
+        ) {
+          return;
+        }
+
+        source = mapping.source;
+        conditions.push(mapping.loc);
+      }
+
+      if (!source) return;
+
+      // The decision starts like a condition, at its own code, e.g. at the `(` of
+      // `(a || b) && c` rather than at the code before it. It spans its conditions when its
+      // own location can't be mapped, e.g. a closing parenthesis without a mapping.
+      const locMapping = this.resolveConditionMapping(sourceMap, decisionMeta.loc, fc.path);
+      const loc =
+        locMapping &&
+        locMapping.source === source &&
+        !isBefore(conditions[0].start, locMapping.loc.start)
+          ? locMapping.loc
+          : { start: conditions[0].start, end: conditions[conditions.length - 1].end };
+
+      changes += 1;
+      coverageMapper(source).addDecision(
+        loc,
+        conditions,
+        decisionMeta.vectors,
+        hits,
+        decisionMeta.ignored,
+        decisionMeta.outcomes,
+      );
     });
 
     return changes > 0;

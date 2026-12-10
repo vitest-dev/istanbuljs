@@ -5,6 +5,7 @@
 import {
   originalPositionFor,
   allGeneratedPositionsFor,
+  decodedMappings,
   GREATEST_LOWER_BOUND,
   LEAST_UPPER_BOUND,
 } from "@jridgewell/trace-mapping";
@@ -97,17 +98,81 @@ function originalEndPositionFor(
     const original = originalPositionFor(sourceMap, afterEndMapping);
     // If the lines match, it means that something comes after our mapping,
     // so it must end where this one begins.
-    if (original.line === beforeEndMapping.line) return original;
+    if (original.line === beforeEndMapping.line) {
+      return endWithinSegment(sourceMap, generatedEnd, original) ?? original;
+    }
   }
 
   // If a generated mapping wasn't found (or all that were found were not on
   // the same line), then there's nothing after this range and we can
   // consider it to extend to infinity.
-  return {
+  const end = {
     source: beforeEndMapping.source,
     line: beforeEndMapping.line,
     column: Infinity,
   };
+  return endWithinSegment(sourceMap, generatedEnd, end) ?? end;
+}
+
+/**
+ * The end found by `originalEndPositionFor` is the next mapped position of the original
+ * code. Source maps that map only the starts of tokens, like the ones of OXC, have no
+ * mappings for punctuation, so the end includes the code up to the next token,
+ * e.g. `b) && ` of `(a || b) && c`.
+ *
+ * When the code between the segment of the end and the next segment has the same length in
+ * the generated and the original code, it's copied as is, and the end is found by its offset
+ * in the segment instead. It's never after the end found by `originalEndPositionFor`.
+ */
+function endWithinSegment(
+  sourceMap: TraceMap,
+  generatedEnd: Location,
+  end: OriginalPosition,
+): OriginalPosition | undefined {
+  if (end.line === null || end.column === null || generatedEnd.column === 0) {
+    return;
+  }
+
+  const segments = decodedMappings(sourceMap)[generatedEnd.line - 1];
+  if (!segments) {
+    return;
+  }
+
+  // the segment of the last character, the same one as `end` was found from
+  let index = -1;
+  let low = 0;
+  let high = segments.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (segments[middle][0] < generatedEnd.column) {
+      index = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  const segment = segments[index];
+  const next = segments[index + 1];
+  if (!segment || segment.length === 1 || !next || next.length === 1) {
+    return;
+  }
+
+  const [generatedColumn, sourceIndex, originalLine, originalColumn] = segment;
+  if (
+    next[1] !== sourceIndex ||
+    next[2] !== originalLine ||
+    next[0] - generatedColumn !== next[3] - originalColumn
+  ) {
+    return;
+  }
+
+  const column = originalColumn + generatedEnd.column - generatedColumn;
+  if (column >= end.column) {
+    return;
+  }
+
+  return { source: sourceMap.resolvedSources[sourceIndex], line: end.line, column };
 }
 
 /**

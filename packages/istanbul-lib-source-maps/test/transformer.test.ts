@@ -249,7 +249,7 @@ describe("transformer", () => {
         },
         end: {
           line: 1,
-          column: 23,
+          column: 22,
         },
       },
       loc: {

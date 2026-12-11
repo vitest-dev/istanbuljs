@@ -323,6 +323,146 @@ function renameConflictingFns(fnMap: Record<string, FunctionMapping>) {
   }
 }
 
+const keyFromFn = (fn: FunctionMapping): string => keyFromLoc(fn.loc);
+const keyFromBranch = (branch: BranchMapping): string => keyFromLoc(branch.locations[0]);
+
+// Maps where no two items share a `mergeProp` key and, for `fnMap`, no two
+// functions share a name. Merging an identical map into one of these can't
+// collapse or rename items, so adding counters by index gives the same result.
+// `mergeProp` output is always unique; other maps are checked once and cached.
+const uniqueMaps = new WeakSet<object>();
+
+const isUniqueMap = <T>(
+  map: Record<string, T>,
+  length: number,
+  itemKey: (item: T) => string,
+  name?: (item: T) => string,
+): boolean => {
+  if (uniqueMaps.has(map)) return true;
+  const keys = new Set<string>();
+  const names = new Set<string>();
+  for (let i = 0; i < length; i++) {
+    const item = map[i];
+    keys.add(itemKey(item));
+    if (name) names.add(name(item));
+  }
+  const unique = keys.size === length && (!name || names.size === length);
+  if (unique) uniqueMaps.add(map);
+  return unique;
+};
+
+const sameLocation = (a: Location, b: Location): boolean =>
+  a.line === b.line && a.column === b.column;
+
+const sameRange = (a: Range, b: Range): boolean =>
+  sameLocation(a.start, b.start) && sameLocation(a.end, b.end);
+
+const sameBranch = (a: BranchMapping, b: BranchMapping): boolean => {
+  if (a.type !== b.type || a.locations.length !== b.locations.length) return false;
+  for (let i = 0; i < a.locations.length; i++) {
+    if (!sameRange(a.locations[i], b.locations[i])) return false;
+  }
+  return true;
+};
+
+const keyCount = (o: object): number => Object.keys(o).length;
+
+// whether hits and maps on both sides are keyed by exactly 0..length-1
+const hasIndexKeys = (length: number, ...objects: object[]): boolean =>
+  objects.every((o) => keyCount(o) === length);
+
+// Whether `b` can be merged into `a` by adding counters by index, with the same
+// result as `mergeProp`. Requires items to match by index; function names are
+// not compared because `mergeProp` keeps `a`'s mapping for matched items.
+// Returns false on the first difference.
+const canMergeCounters = (a: FileCoverageData, b: FileCoverageData): boolean => {
+  const statements = keyCount(a.s);
+  if (!hasIndexKeys(statements, b.s, a.statementMap, b.statementMap)) return false;
+  for (let i = 0; i < statements; i++) {
+    if (typeof a.s[i] !== "number" || typeof b.s[i] !== "number") return false;
+    if (!sameRange(a.statementMap[i], b.statementMap[i])) return false;
+  }
+
+  const fns = keyCount(a.f);
+  if (!hasIndexKeys(fns, b.f, a.fnMap, b.fnMap)) return false;
+  for (let i = 0; i < fns; i++) {
+    if (typeof a.f[i] !== "number" || typeof b.f[i] !== "number") return false;
+    if (!sameRange(a.fnMap[i].loc, b.fnMap[i].loc)) return false;
+  }
+
+  const branches = keyCount(a.b);
+  if (!hasIndexKeys(branches, b.b, a.branchMap, b.branchMap)) return false;
+  for (let i = 0; i < branches; i++) {
+    if (!Array.isArray(a.b[i]) || !Array.isArray(b.b[i])) return false;
+    if (!sameBranch(a.branchMap[i], b.branchMap[i])) return false;
+  }
+
+  if (a.bT && b.bT) {
+    if (!hasIndexKeys(branches, a.bT, b.bT)) return false;
+    for (let i = 0; i < branches; i++) {
+      if (!Array.isArray(a.bT[i]) || !Array.isArray(b.bT[i])) return false;
+    }
+  }
+
+  return (
+    isUniqueMap(a.statementMap, statements, keyFromLoc) &&
+    isUniqueMap(a.fnMap, fns, keyFromFn, (fn) => fn.name) &&
+    isUniqueMap(a.branchMap, branches, keyFromBranch)
+  );
+};
+
+const addCounters = (a: Record<string, number>, b: Record<string, number>): void => {
+  for (const key in a) a[key] += b[key];
+};
+
+// same as `addHits` for arrays, in place
+const addArrayCounters = (a: Record<string, number[]>, b: Record<string, number[]>): void => {
+  for (const key in a) {
+    const aHits = a[key];
+    const bHits = b[key];
+    for (let i = 0; i < aHits.length; i++) {
+      aHits[i] = (aHits[i] || 0) + (bHits[i] || 0);
+    }
+  }
+};
+
+// Fast path: adds `b`'s counters into `a` in place, for maps that match by index.
+// Shards and test files usually produce identical maps for a file.
+const mergeCounters = (a: FileCoverageData, b: FileCoverageData): void => {
+  addCounters(a.s, b.s);
+  addCounters(a.f, b.f);
+  addArrayCounters(a.b, b.b);
+  if (a.bT && b.bT) {
+    addArrayCounters(a.bT, b.bT);
+  }
+};
+
+// Slow path: matches items by location and rebuilds the maps and hits of `a`.
+const mergeByLocation = (a: FileCoverageData, b: FileCoverageData): void => {
+  const [s, statementMap] = mergeProp(a.s, a.statementMap, b.s, b.statementMap);
+  a.s = s;
+  a.statementMap = statementMap;
+  uniqueMaps.add(statementMap);
+
+  const [f, fnMap] = mergeProp(a.f, a.fnMap, b.f, b.fnMap, keyFromFn);
+  renameConflictingFns(fnMap);
+  a.f = f;
+  a.fnMap = fnMap;
+  uniqueMaps.add(fnMap);
+
+  const [branches, branchMap] = mergeProp(a.b, a.branchMap, b.b, b.branchMap, keyFromBranch);
+  a.b = branches;
+  a.branchMap = branchMap;
+  uniqueMaps.add(branchMap);
+
+  // Tracking additional information about branch truthiness
+  // can be optionally enabled:
+  if (a.bT && b.bT) {
+    const [bT] = mergeProp(a.bT, a.branchMap, b.bT, b.branchMap, keyFromBranch);
+    a.bT = bT;
+  }
+};
+
 /**
  * provides a read-only view of coverage for a single file.
  * The deep structure of this object is documented elsewhere. It has the following
@@ -459,39 +599,10 @@ class FileCoverage {
       return;
     }
 
-    const [s, statementMap] = mergeProp(this.s, this.statementMap, other.s, other.statementMap);
-    this.data.s = s;
-    this.data.statementMap = statementMap;
-
-    const keyFromLocProp = (x: FunctionMapping) => keyFromLoc(x.loc);
-    const keyFromLocationsProp = (x: BranchMapping) => keyFromLoc(x.locations[0]);
-
-    const [f, fnMap] = mergeProp(this.f, this.fnMap, other.f, other.fnMap, keyFromLocProp);
-    renameConflictingFns(fnMap);
-    this.data.f = f;
-    this.data.fnMap = fnMap;
-
-    const [b, branchMap] = mergeProp(
-      this.b,
-      this.branchMap,
-      other.b,
-      other.branchMap,
-      keyFromLocationsProp,
-    );
-    this.data.b = b;
-    this.data.branchMap = branchMap;
-
-    // Tracking additional information about branch truthiness
-    // can be optionally enabled:
-    if (this.bT && other.bT) {
-      const [bT] = mergeProp(
-        this.bT,
-        this.branchMap,
-        other.bT,
-        other.branchMap,
-        keyFromLocationsProp,
-      );
-      this.data.bT = bT;
+    if (canMergeCounters(this.data, other.data)) {
+      mergeCounters(this.data, other.data);
+    } else {
+      mergeByLocation(this.data, other.data);
     }
   }
 
@@ -604,4 +715,5 @@ export {
   findNearestContainer,
   addHits,
   addNearestContainerHits,
+  mergeByLocation,
 };

@@ -109,6 +109,24 @@ describe("getMapping", () => {
     expect(remap("abc", 1, otherSource, "abcdx\n")).toBe("a  bcd");
   });
 
+  it("does not map the ends before the start", () => {
+    // `b;  a;  c;` is reordered to `a+b;  a;  c;`, `a` maps after `b`
+    const map: EncodedSourceMap = {
+      version: 3,
+      sources: ["file.ts"],
+      sourcesContent: ["b;  a;  c;\n"],
+      names: [],
+      mappings: "AAAI,EAAJ,QAAQ",
+    };
+    const mapping = getMapping(
+      new TraceMap(map),
+      { start: { line: 1, column: 0 }, end: { line: 1, column: 4 } },
+      "/file.ts",
+    );
+
+    expect(mapping?.loc).toEqual({ start: { line: 1, column: 4 }, end: { line: 1, column: 7 } });
+  });
+
   it("does not need the original code", () => {
     const { sourcesContent: _, ...withoutContent } = sourceMap;
     expect(remap("isDesktop", 2, withoutContent)).toBe("isDesktop");

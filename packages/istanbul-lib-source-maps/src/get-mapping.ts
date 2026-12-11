@@ -55,6 +55,7 @@ export interface Mapping {
 function originalEndPositionFor(
   sourceMap: TraceMap,
   generatedEnd: Location,
+  start: OriginalPosition,
 ): OriginalPosition | null {
   // Given the generated location, find the original location of the mapping
   // that corresponds to a range on the generated file that overlaps the
@@ -99,7 +100,7 @@ function originalEndPositionFor(
     // If the lines match, it means that something comes after our mapping,
     // so it must end where this one begins.
     if (original.line === beforeEndMapping.line) {
-      return endWithinSegment(sourceMap, generatedEnd, original) ?? original;
+      return endWithinSegment(sourceMap, generatedEnd, start, original) ?? original;
     }
   }
 
@@ -111,7 +112,7 @@ function originalEndPositionFor(
     line: beforeEndMapping.line,
     column: Infinity,
   };
-  return endWithinSegment(sourceMap, generatedEnd, end) ?? end;
+  return endWithinSegment(sourceMap, generatedEnd, start, end) ?? end;
 }
 
 /**
@@ -127,6 +128,7 @@ function originalEndPositionFor(
 function endWithinSegment(
   sourceMap: TraceMap,
   generatedEnd: Location,
+  start: OriginalPosition,
   end: OriginalPosition,
 ): OriginalPosition | undefined {
   if (end.line === null || end.column === null || generatedEnd.column === 0) {
@@ -172,7 +174,18 @@ function endWithinSegment(
     return;
   }
 
-  return { source: sourceMap.resolvedSources[sourceIndex], line: end.line, column };
+  // the code was reordered, e.g. the end is in code that was moved before the start
+  const source = sourceMap.resolvedSources[sourceIndex];
+  if (
+    start.source === source &&
+    start.line === end.line &&
+    start.column !== null &&
+    column <= start.column
+  ) {
+    return;
+  }
+
+  return { source, line: end.line, column };
 }
 
 /**
@@ -235,7 +248,11 @@ export default function getMapping(
     generatedLocation.start.line,
     generatedLocation.start.column,
   );
-  let end: OriginalPosition | null = originalEndPositionFor(sourceMap, generatedLocation.end);
+  let end: OriginalPosition | null = originalEndPositionFor(
+    sourceMap,
+    generatedLocation.end,
+    start,
+  );
 
   /* istanbul ignore if: edge case too hard to test for */
   if (!(start && end)) {

@@ -743,10 +743,34 @@ class VisitState {
     }
   }
 
+  // whether the value of the expression is discarded, e.g. `callback && callback();`
+  isValueUnused(node: Node): boolean {
+    const { parent, key } = this.parents.get(node)!;
+
+    switch (parent?.type) {
+      case "ExpressionStatement":
+        return true;
+      case "ForStatement":
+        return key === "init" || key === "update";
+      case "UnaryExpression":
+        return parent.operator === "void";
+      case "SequenceExpression": {
+        const last = parent.expressions[parent.expressions.length - 1];
+        return unwrap(last) !== node || this.isValueUnused(parent);
+      }
+      case "ConditionalExpression":
+        return key !== "test" && this.isValueUnused(parent);
+      default:
+        return false;
+    }
+  }
+
   // the conditions of the decision in evaluation order. The `&&` and `||` operands
   // are linked to the condition evaluated after them, like a binary decision diagram.
   // Operands with a constant truthiness, like literals and JSX elements, are skipped,
-  // see `removeConstants`.
+  // see `removeConstants`. So is the last operand of a decision whose value is not used:
+  // it's only evaluated for its side effects, like the call in `callback && callback();`,
+  // and the conditions before it decide whether it's evaluated.
   findConditions(node: Node): Condition[] {
     const conditions: Condition[] = [];
     const counts = new Map<Node, number>();
@@ -788,7 +812,13 @@ class VisitState {
     };
 
     link(node, DECISION_END, DECISION_END);
+    const effect = this.isValueUnused(node) ? unwrap(conditions[conditions.length - 1].node) : null;
+
     return removeConstants(conditions, (n) => {
+      // both outcomes of the last operand end the decision, so either truthiness removes it
+      if (n === effect) {
+        return true;
+      }
       const truthiness = constantTruthiness(n);
       if (truthiness !== undefined) {
         return truthiness;

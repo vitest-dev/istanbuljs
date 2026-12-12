@@ -328,6 +328,50 @@ describe("decision data", () => {
     ]);
   });
 
+  it("does not treat the last operand as a condition when the value is not used", () => {
+    const decisions = (code: string) =>
+      Object.values(instrument(code).initialCoverage.decisionMap!).map(({ vectors }) => vectors);
+
+    // a callback that returns nothing could never be truthy
+    const code = `
+      const [isEnabled, callback] = args;
+      let calls = 0;
+      const call = () => { calls++; };
+      callback && call();
+      isEnabled && callback && call();
+      isEnabled || callback || call();
+      output = calls;
+    `;
+    const { initialCoverage, output, vectors } = run(code, [1, 1]);
+    expect(output).toBe(2);
+    // `callback && call()` has only one condition left
+    expect(Object.values(initialCoverage.decisionMap!)).toMatchObject([
+      { conditions: [{ start: { column: 6 } }, { start: { column: 19 } }] },
+      { conditions: [{ start: { column: 6 } }, { start: { column: 19 } }] },
+    ]);
+    expect(vectors).toEqual({ 0: { TT: 1 }, 1: { "T-": 1 } });
+
+    expect(decisions("a && (b || c());")).toEqual([["F-", "TF", "TT"]]);
+    expect(decisions("void (a && b && c());")).toEqual([["F-", "TF", "TT"]]);
+    expect(decisions("for (a && b && c(); ; a || b || c()) {}")).toEqual([
+      ["F-", "TF", "TT"],
+      ["FF", "FT", "T-"],
+    ]);
+    expect(decisions("x = (a && b && c(), d);")).toEqual([["F-", "TF", "TT"]]);
+    expect(decisions("(a, b && c && d());")).toEqual([["F-", "TF", "TT"]]);
+    expect(decisions("x ? a && b && c() : a || b || c();")).toEqual([
+      ["F-", "TF", "TT"],
+      ["FF", "FT", "T-"],
+    ]);
+
+    // the value is used
+    expect(decisions("x = (a, b && c());")).toEqual([["F-", "TF", "TT"]]);
+    expect(decisions("x = y ? a && b() : c;")).toEqual([["F-", "TF", "TT"]]);
+    expect(decisions("(a && b() ? c : d);")).toEqual([["F-", "TF", "TT"]]);
+    expect(decisions("for (; a && b(); ) {}")).toEqual([["F-", "TF", "TT"]]);
+    expect(decisions("const f = () => a && b();")).toEqual([["F-", "TF", "TT"]]);
+  });
+
   it("covers nested decisions separately", () => {
     const { initialCoverage, vectors } = run(
       "const f = (x) => x; output = args[0] && f(args[1] || args[2]) && !(args[1] && args[2]);",
@@ -538,8 +582,8 @@ describe("runtime semantics", () => {
 
   it("does not break automatic semicolon insertion", () => {
     const code =
-      "output = 0\nargs[0] && (output = args[1] + 1)\n;(args[0] || args[1]).toString()\noutput";
-    const { output, generated } = run(code, [1, 0]);
+      "output = 0\nargs[0] && args[2] && (output = args[1] + 1)\n;(args[0] || args[1]).toString()\noutput";
+    const { output, generated } = run(code, [1, 0, 1]);
     expect(output).toBe(1);
     // only the outermost wrapper of the expression statement is guarded with ";"
     expect(generated).toMatch(

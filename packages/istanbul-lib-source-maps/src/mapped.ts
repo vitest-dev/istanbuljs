@@ -117,8 +117,20 @@ export class MappedCoverage extends FileCoverageCls {
     return this;
   }
 
-  addDecision(loc: Range, conditions: Range[], vectors: string[], hits: number[]): number {
-    const key = ["d", locString(loc), ...conditions.map((l) => locString(l)), ...vectors].join(":");
+  addDecision(
+    loc: Range,
+    conditions: Range[],
+    vectors: string[],
+    hits: number[],
+    ignored: number[] = [],
+  ): number {
+    const key = [
+      "d",
+      locString(loc),
+      ...conditions.map((l) => locString(l)),
+      ...vectors,
+      ...ignored,
+    ].join(":");
     const { meta } = this;
     const decisionMap = this.withDecisions().decisionMap!;
     const d = this.d!;
@@ -132,6 +144,7 @@ export class MappedCoverage extends FileCoverageCls {
         loc: this.cloneLocation(loc),
         conditions: conditions.map((l) => this.cloneLocation(l)),
         vectors: [...vectors],
+        ...(ignored.length > 0 && { ignored: [...ignored] }),
       } as DecisionMapping;
       d[index] = vectors.map(() => 0);
     }

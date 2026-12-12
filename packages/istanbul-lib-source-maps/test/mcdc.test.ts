@@ -81,6 +81,18 @@ describe("remapping MC/DC decisions", () => {
     expect(mapped["/original.ts"].d).toEqual({ 0: [1, 0, 2] });
   });
 
+  it("keeps the ignored conditions", async () => {
+    const mapped = await transform(
+      coverage("/generated.js", {
+        decisionMap: { 0: { ...decision(1), ignored: [1] }, 1: decision(2) },
+        d: { 0: [1, 0, 2], 1: [0, 0, 0] },
+      }),
+    );
+
+    expect(mapped["/original.ts"].decisionMap![0].ignored).toEqual([1]);
+    expect(mapped["/original.ts"].decisionMap![1]).not.toHaveProperty("ignored");
+  });
+
   it("drops decisions with a condition that can't be mapped", async () => {
     const unmapped = { ...decision(2), conditions: [loc(2, 0, 5), loc(2, 30, 35)] };
     const mapped = await transform(

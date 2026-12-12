@@ -171,7 +171,13 @@ export class SourceMapTransformer {
           : { start: conditions[0].start, end: conditions[conditions.length - 1].end };
 
       changes += 1;
-      coverageMapper(source).addDecision(loc, conditions, decisionMeta.vectors, hits);
+      coverageMapper(source).addDecision(
+        loc,
+        conditions,
+        decisionMeta.vectors,
+        hits,
+        decisionMeta.ignored,
+      );
     });
 
     return changes > 0;

@@ -240,6 +240,58 @@ describe("MC/DC summary", () => {
     expect(cov().toSummary().mcdc).toEqual({ total: 5, covered: 2, skipped: 0, pct: 40 });
   });
 
+  it("skips the ignored conditions", () => {
+    const ignored = (indices: number[], hits: number[]) =>
+      coverage({
+        decisionMap: { 0: { ...decision(1, CAN_ACCESS), ignored: indices } },
+        d: { 0: hits },
+      });
+
+    // only `isShared` has an independence pair: `FF-` and `FTT`
+    const hits = [1, 0, 1, 1, 0];
+    expect(ignored([], hits).toSummary().mcdc).toEqual({
+      total: 3,
+      covered: 1,
+      skipped: 0,
+      pct: 33.33,
+    });
+    expect(ignored([2], hits).toSummary().mcdc).toEqual({
+      total: 2,
+      covered: 1,
+      skipped: 1,
+      pct: 50,
+    });
+    expect(ignored([0, 2], hits).toSummary().mcdc).toEqual({
+      total: 1,
+      covered: 1,
+      skipped: 2,
+      pct: 100,
+    });
+    // an ignored condition that has an independence pair is not counted either
+    expect(ignored([1], hits).toSummary().mcdc).toEqual({
+      total: 2,
+      covered: 0,
+      skipped: 1,
+      pct: 0,
+    });
+    // the independence pairs of the other conditions are not affected
+    expect(ignored([2], hits).getIndependencePairs()).toEqual({ 0: [null, [0, 2], null] });
+  });
+
+  it("keeps the ignored conditions when merging", () => {
+    const cov = () =>
+      coverage({
+        decisionMap: { 0: { ...decision(1, AND), ignored: [1] } },
+        d: { 0: [1, 0, 1] },
+      });
+    const merged = cov();
+    merged.merge(cov());
+
+    expect(merged.decisionMap![0].ignored).toEqual([1]);
+    expect(merged.d).toEqual({ 0: [2, 0, 2] });
+    expect(merged.toSummary().mcdc).toEqual({ total: 1, covered: 1, skipped: 1, pct: 100 });
+  });
+
   it("is 100% without decisions", () => {
     expect(coverage({ decisionMap: {}, d: {} }).toSummary().mcdc).toEqual({
       total: 0,

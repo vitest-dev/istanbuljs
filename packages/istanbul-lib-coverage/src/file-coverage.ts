@@ -48,6 +48,12 @@ export interface DecisionMapping {
    * The outcome of the decision is the value of the last evaluated condition.
    */
   vectors: string[];
+  /**
+   * indices of the ignored conditions, e.g. the ones with an `istanbul ignore next` hint.
+   * They are evaluated and part of the test vectors like the other conditions, but are not
+   * counted as covered or uncovered.
+   */
+  ignored?: number[];
 }
 
 /**
@@ -592,7 +598,8 @@ class FileCoverage {
 
   /**
    * returns an independence pair for each condition of each MC/DC decision, or `null` for
-   * the conditions that have none. Keyed by decision index.
+   * the conditions that have none. Keyed by decision index. The ignored conditions are
+   * included, see `DecisionMapping.ignored`.
    */
   getIndependencePairs(): Record<string, (IndependencePair | null)[]> {
     const decisions = this.decisionMap ?? {};
@@ -621,13 +628,24 @@ class FileCoverage {
     };
   }
 
-  /** totals of the MC/DC conditions, covered when they have an independence pair */
+  /**
+   * totals of the MC/DC conditions, covered when they have an independence pair. The
+   * ignored conditions are skipped.
+   */
   computeMcdcTotals(): Totals {
     const ret: Totals = { total: 0, covered: 0, skipped: 0, pct: 0 };
 
-    Object.values(this.getIndependencePairs()).forEach((pairs) => {
-      ret.covered += pairs.filter((pair) => pair !== null).length;
-      ret.total += pairs.length;
+    Object.entries(this.getIndependencePairs()).forEach(([k, pairs]) => {
+      const ignored = this.decisionMap![k].ignored ?? [];
+
+      pairs.forEach((pair, i) => {
+        if (ignored.includes(i)) {
+          ret.skipped += 1;
+          return;
+        }
+        ret.total += 1;
+        if (pair !== null) ret.covered += 1;
+      });
     });
     ret.pct = percent(ret.covered, ret.total);
     return ret;

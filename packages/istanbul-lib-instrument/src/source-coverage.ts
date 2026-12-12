@@ -1,6 +1,11 @@
 import type { EncodedSourceMap } from "@jridgewell/trace-mapping";
 import { classes } from "@vitest/istanbul-lib-coverage";
-import type { FileCoverageData, FunctionMapping, Range } from "@vitest/istanbul-lib-coverage";
+import type {
+  DecisionMapping,
+  FileCoverageData,
+  FunctionMapping,
+  Range,
+} from "@vitest/istanbul-lib-coverage";
 
 /**
  * an input source map, mapping the code being instrumented back to its
@@ -40,15 +45,16 @@ function cloneLocation(loc?: Range | null): Range {
  */
 class SourceCoverage extends classes.FileCoverage {
   declare data: SourceCoverageData;
-  meta: { last: { s: number; f: number; b: number } };
+  meta: { last: { s: number; f: number; b: number; d: number } };
 
-  constructor(pathOrObj: string | FileCoverageData) {
-    super(pathOrObj);
+  constructor(pathOrObj: string | FileCoverageData, mcdc = false) {
+    super(pathOrObj, false, mcdc);
     this.meta = {
       last: {
         s: 0,
         f: 0,
         b: 0,
+        d: 0,
       },
     };
   }
@@ -131,6 +137,21 @@ class SourceCoverage extends classes.FileCoverage {
     countsTrue.push(0);
   }
 
+  newDecision(loc: Range, conditions: Range[], vectors: string[], ignored: number[] = []): number {
+    const d = this.meta.last.d;
+
+    this.data.decisionMap![d] = {
+      loc: cloneLocation(loc),
+      conditions: conditions.map(cloneLocation),
+      vectors,
+      ...(ignored.length > 0 && { ignored }),
+    };
+    this.data.d![d] = vectors.map(() => 0);
+    this.meta.last.d += 1;
+
+    return d;
+  }
+
   /**
    * Assigns an input source map to the coverage that can be used
    * to remap the coverage output to the original source
@@ -155,4 +176,5 @@ class SourceCoverage extends classes.FileCoverage {
   }
 }
 
+export type { DecisionMapping };
 export { SourceCoverage };

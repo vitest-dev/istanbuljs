@@ -57,6 +57,13 @@ export class SourceMapTransformer {
   ): boolean {
     let changes = 0;
 
+    if (fc.decisionMap) {
+      // the coverage of each original source tracks MC/DC decisions too, even when none
+      // of the decisions can be mapped into it
+      const mapper = coverageMapper;
+      coverageMapper = (source) => mapper(source).withDecisions();
+    }
+
     Object.entries(fc.statementMap).forEach(([s, loc]) => {
       const hits = fc.s[s];
       const mapping = this.resolveMapping(sourceMap, loc, fc.path);
@@ -131,6 +138,46 @@ export class SourceMapTransformer {
           mappedHits,
         );
       }
+    });
+
+    Object.entries(fc.decisionMap ?? {}).forEach(([d, decisionMeta]) => {
+      const hits = fc.d?.[d] ?? [];
+      const conditions: Range[] = [];
+      let source: string | undefined;
+
+      // a decision is reported by its conditions, so each of them must map to a distinct
+      // location in the same source
+      for (const loc of decisionMeta.conditions) {
+        const mapping = this.resolveMapping(sourceMap, loc, fc.path);
+        if (!mapping || (source && mapping.source !== source)) return;
+
+        source = mapping.source;
+        conditions.push(mapping.loc);
+      }
+
+      const keys = new Set(
+        conditions.map(({ start, end }) =>
+          [start.line, start.column, end.line, end.column].join(":"),
+        ),
+      );
+      if (!source || keys.size !== conditions.length) return;
+
+      // the decision spans its conditions when its own location can't be mapped, e.g. a
+      // closing parenthesis without a mapping
+      const locMapping = this.resolveMapping(sourceMap, decisionMeta.loc, fc.path);
+      const loc =
+        locMapping && locMapping.source === source
+          ? locMapping.loc
+          : { start: conditions[0].start, end: conditions[conditions.length - 1].end };
+
+      changes += 1;
+      coverageMapper(source).addDecision(
+        loc,
+        conditions,
+        decisionMeta.vectors,
+        hits,
+        decisionMeta.ignored,
+      );
     });
 
     return changes > 0;

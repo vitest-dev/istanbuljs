@@ -5,6 +5,7 @@
 import { classes } from "@vitest/istanbul-lib-coverage";
 import type {
   BranchMapping,
+  DecisionMapping,
   FileCoverage,
   FileCoverageData,
   FunctionMapping,
@@ -19,6 +20,7 @@ interface MappedCoverageMeta {
     s: number;
     f: number;
     b: number;
+    d: number;
   };
   seen: Record<string, number>;
 }
@@ -38,6 +40,7 @@ export class MappedCoverage extends FileCoverageCls {
         s: 0,
         f: 0,
         b: 0,
+        d: 0,
       },
       seen: {},
     };
@@ -103,6 +106,51 @@ export class MappedCoverage extends FileCoverageCls {
 
     hits.forEach((hit, i) => {
       this.b[index][i] += hit;
+    });
+    return index;
+  }
+
+  /** tracks MC/DC decisions, even when none are added */
+  withDecisions(): this {
+    this.data.decisionMap ??= {};
+    this.data.d ??= {};
+    return this;
+  }
+
+  addDecision(
+    loc: Range,
+    conditions: Range[],
+    vectors: string[],
+    hits: number[],
+    ignored: number[] = [],
+  ): number {
+    const key = [
+      "d",
+      locString(loc),
+      ...conditions.map((l) => locString(l)),
+      ...vectors,
+      ...ignored,
+    ].join(":");
+    const { meta } = this;
+    const decisionMap = this.withDecisions().decisionMap!;
+    const d = this.d!;
+    let index = meta.seen[key];
+
+    if (index === undefined) {
+      index = meta.last.d;
+      meta.last.d += 1;
+      meta.seen[key] = index;
+      decisionMap[index] = {
+        loc: this.cloneLocation(loc),
+        conditions: conditions.map((l) => this.cloneLocation(l)),
+        vectors: [...vectors],
+        ...(ignored.length > 0 && { ignored: [...ignored] }),
+      } as DecisionMapping;
+      d[index] = vectors.map(() => 0);
+    }
+
+    hits.forEach((hit, i) => {
+      d[index][i] += hit;
     });
     return index;
   }

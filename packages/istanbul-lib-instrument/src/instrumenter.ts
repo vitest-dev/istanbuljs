@@ -21,6 +21,20 @@ export interface InstrumenterOptions {
   coverageVariable: string;
   /** report boolean value of logical expressions (default `false`) */
   reportLogic: boolean;
+  /** track modified condition/decision coverage (MC/DC) of logical expressions (default `false`) */
+  mcdc: boolean;
+  /**
+   * modules and exports that create JSX elements, in addition to the JSX runtime modules
+   * whose names end with `/jsx-runtime` or `/jsx-dev-runtime`. A JSX element is always
+   * truthy, so a call creating one is not an MC/DC condition, e.g. `isOpen && h(Modal)`
+   * has the condition `isOpen`.
+   *
+   * An entry is a module, whose every export creates elements, or a module and the export
+   * that creates elements, e.g. `["vue#createVNode", "solid-js/web#createComponent"]`.
+   * The exports are also matched as properties of default and namespace imports,
+   * e.g. `React.createElement()` with `"react#createElement"`. (default `[]`)
+   */
+  jsxSources: string[];
   /**
    * @deprecated has no effect, comments of the original code are always preserved
    */
@@ -117,6 +131,8 @@ class Instrumenter {
     const output = instrumentProgram(s, program, comments, filename, {
       coverageVariable: opts.coverageVariable,
       reportLogic: opts.reportLogic,
+      mcdc: opts.mcdc,
+      jsxSources: opts.jsxSources,
       coverageGlobalScope: opts.coverageGlobalScope,
       coverageGlobalScopeFunc: opts.coverageGlobalScopeFunc,
       ignoreClassMethods: opts.ignoreClassMethods,

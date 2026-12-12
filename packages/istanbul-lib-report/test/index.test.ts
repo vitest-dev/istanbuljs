@@ -15,6 +15,7 @@ describe("report interface", () => {
         functions: [50, 80],
         branches: [50, 80],
         lines: [50, 80],
+        mcdc: [50, 80],
       },
       w,
     );

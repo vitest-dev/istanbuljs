@@ -14,8 +14,8 @@ const MISSING_COL = 17;
 const TAB_SIZE = 1;
 const DELIM = " | ";
 
-/** the four coverage metrics shown in the table */
-type MetricKey = "statements" | "branches" | "functions" | "lines";
+/** the coverage metrics shown in the table */
+type MetricKey = "statements" | "branches" | "functions" | "lines" | "mcdc";
 
 /** options accepted by {@link TextReport} */
 export interface TextOptions extends ReportBaseOptions {
@@ -160,7 +160,7 @@ function findWidth(
   return last;
 }
 
-function makeLine(nameWidth: number, missingWidth: number): string {
+function makeLine(nameWidth: number, missingWidth: number, mcdc: boolean): string {
   const name = padding(nameWidth, "-");
   const pct = padding(PCT_COLS, "-");
   const elements = [];
@@ -170,17 +170,19 @@ function makeLine(nameWidth: number, missingWidth: number): string {
   elements.push(padding(PCT_COLS + 1, "-"));
   elements.push(pct);
   elements.push(pct);
+  if (mcdc) elements.push(pct);
   elements.push(padding(missingWidth, "-"));
   return elements.join(DELIM.replace(/ /g, "-")) + "-";
 }
 
-function tableHeader(maxNameCols: number, missingWidth: number): string {
+function tableHeader(maxNameCols: number, missingWidth: number, mcdc: boolean): string {
   const elements = [];
   elements.push(formatName("File", maxNameCols, 0));
   elements.push(formatPct("% Stmts"));
   elements.push(formatPct("% Branch", PCT_COLS + 1));
   elements.push(formatPct("% Funcs"));
   elements.push(formatPct("% Lines"));
+  if (mcdc) elements.push(formatPct("% MC/DC"));
   elements.push(formatName("Uncovered Line #s", missingWidth));
   return elements.join(DELIM) + " ";
 }
@@ -190,7 +192,8 @@ function isFull(metrics: CoverageSummary): boolean {
     metrics.statements.pct === 100 &&
     metrics.branches.pct === 100 &&
     metrics.functions.pct === 100 &&
-    metrics.lines.pct === 100
+    metrics.lines.pct === 100 &&
+    (!metrics.mcdc || metrics.mcdc.pct === 100)
   );
 }
 
@@ -243,6 +246,7 @@ function tableRow(
   skipEmpty: boolean | undefined,
   skipFull: boolean | undefined,
   missingWidth: number,
+  mcdc: boolean,
 ): string {
   const name = nodeName(node);
   const metrics = node.getCoverageSummary()!;
@@ -256,6 +260,7 @@ function tableRow(
     branches: isEmpty ? 0 : metrics.branches.pct,
     functions: isEmpty ? 0 : metrics.functions.pct,
     lines: isEmpty ? 0 : metrics.lines.pct,
+    mcdc: isEmpty || !metrics.mcdc ? 0 : metrics.mcdc.pct,
   };
   const colorize: (str: string, key: MetricKey) => string = isEmpty
     ? function (str) {
@@ -271,6 +276,10 @@ function tableRow(
   elements.push(colorize(formatPct(mm.branches, PCT_COLS + 1), "branches"));
   elements.push(colorize(formatPct(mm.functions), "functions"));
   elements.push(colorize(formatPct(mm.lines), "lines"));
+  if (mcdc) {
+    // a file without MC/DC data, e.g. not instrumented with `mcdc`, has no value
+    elements.push(metrics.mcdc ? colorize(formatPct(mm.mcdc), "mcdc") : formatPct(""));
+  }
   elements.push(
     colorizer(formatName(nodeMissing(node), missingWidth), mm.lines === 100 ? "medium" : "low"),
   );
@@ -287,6 +296,7 @@ class TextReport extends ReportBase {
   declare nameWidth: number;
   declare missingWidth: number;
   declare hideTable: boolean;
+  declare mcdc: boolean;
 
   constructor(opts?: TextOptions) {
     super(opts);
@@ -316,11 +326,13 @@ class TextReport extends ReportBase {
       }
       return;
     }
+    // the MC/DC column is only shown when there is MC/DC data
+    this.mcdc = !!root.getCoverageSummary()!.mcdc;
     this.nameWidth = Math.max(NAME_COL, findWidth(root, context, nodeName, depthFor));
     this.missingWidth = Math.max(MISSING_COL, findWidth(root, context, nodeMissing));
 
     if (this.maxCols > 0) {
-      const pct_cols = DELIM.length + 4 * (PCT_COLS + DELIM.length) + 2;
+      const pct_cols = DELIM.length + (this.mcdc ? 5 : 4) * (PCT_COLS + DELIM.length) + 2;
 
       const maxRemaining = this.maxCols - (pct_cols + MISSING_COL);
       if (this.nameWidth > maxRemaining) {
@@ -333,9 +345,9 @@ class TextReport extends ReportBase {
         }
       }
     }
-    const line = makeLine(this.nameWidth, this.missingWidth);
+    const line = makeLine(this.nameWidth, this.missingWidth, this.mcdc);
     this.cw.println(line);
-    this.cw.println(tableHeader(this.nameWidth, this.missingWidth));
+    this.cw.println(tableHeader(this.nameWidth, this.missingWidth, this.mcdc));
     this.cw.println(line);
   }
 
@@ -353,6 +365,7 @@ class TextReport extends ReportBase {
       this.skipEmpty,
       this.skipFull,
       this.missingWidth,
+      this.mcdc,
     );
     if (row) {
       this.cw!.println(row);
@@ -365,7 +378,7 @@ class TextReport extends ReportBase {
 
   onEnd(): void {
     if (!this.hideTable) {
-      this.cw!.println(makeLine(this.nameWidth, this.missingWidth));
+      this.cw!.println(makeLine(this.nameWidth, this.missingWidth, this.mcdc));
     }
     this.cw!.close();
   }

@@ -2,7 +2,12 @@
  Copyright 2012-2015, Yahoo Inc.
  Copyrights licensed under the New BSD License. See the accompanying LICENSE file for terms.
  */
-import type { FileCoverage, FunctionMapping, Range } from "@vitest/istanbul-lib-coverage";
+import type {
+  DecisionMapping,
+  FileCoverage,
+  FunctionMapping,
+  Range,
+} from "@vitest/istanbul-lib-coverage";
 
 import InsertionText from "./insertion-text";
 
@@ -251,6 +256,83 @@ function annotateBranches(fileCoverage: FileCoverage, structuredText: Structured
   });
 }
 
+// the outcome of a test vector is the value of its last evaluated condition
+const outcomeOf = (vector: string): string => vector.replace(/-+$/, "").slice(-1);
+
+// whether two test vectors would show that `condition` independently affects the outcome,
+// see `getIndependencePairs` of `FileCoverage`
+function isIndependencePair(falsy: string, truthy: string, condition: number): boolean {
+  return (
+    falsy[condition] === "F" &&
+    truthy[condition] === "T" &&
+    outcomeOf(falsy) !== outcomeOf(truthy) &&
+    [...falsy].every(
+      (value, i) => i === condition || value === "-" || truthy[i] === "-" || value === truthy[i],
+    )
+  );
+}
+
+/** describes the test vectors a condition without an independence pair is missing */
+function missingVectors(decision: DecisionMapping, hits: number[], condition: number): string {
+  const { vectors } = decision;
+  const missing = new Set<string>();
+  let fallback: string | undefined;
+
+  vectors.forEach((falsy, f) => {
+    vectors.forEach((truthy, t) => {
+      if (!isIndependencePair(falsy, truthy, condition)) return;
+
+      // prefer the vectors that pair with one that was already hit
+      if (hits[f] > 0) missing.add(truthy);
+      else if (hits[t] > 0) missing.add(falsy);
+      else fallback ??= `${falsy} and ${truthy}`;
+    });
+  });
+
+  if (missing.size > 0) return `missing test vector ${[...missing].join(" or ")}`;
+  return fallback ? `missing test vectors ${fallback}` : "no independence pair is possible";
+}
+
+function annotateDecisions(fileCoverage: FileCoverage, structuredText: StructuredTextItem[]): void {
+  const decisionMeta = fileCoverage.decisionMap;
+  const hits = fileCoverage.d;
+  if (!decisionMeta || !hits) {
+    return;
+  }
+  const pairs = fileCoverage.getIndependencePairs();
+
+  Object.entries(decisionMeta).forEach(([name, decision]) => {
+    const { conditions } = decision;
+
+    conditions.forEach((meta, i) => {
+      // an ignored condition is not missing a pair, even when it has none
+      const isIgnored = decision.ignored?.includes(i);
+      if ((!isIgnored && pairs[name][i]) || !structuredText[meta.start.line]) {
+        return;
+      }
+      const startCol = meta.start.column;
+      // the end column is exclusive, unlike the `+ 1` of the other annotations an underline
+      // would show the extra character
+      let endCol = meta.end.column;
+      const text = structuredText[meta.start.line].text;
+      if (meta.end.line !== meta.start.line) {
+        endCol = text.originalLength();
+      }
+      const description = isIgnored
+        ? `condition ${i + 1} of ${conditions.length} is ignored for MC/DC`
+        : `condition ${i + 1} of ${conditions.length} has no MC/DC independence pair, ` +
+          missingVectors(decision, hits[name], i) +
+          " (T: truthy, F: falsy, -: not evaluated, for each condition)";
+      text.wrap(
+        startCol,
+        lt + `span class="${isIgnored ? "cmcdc-skip" : "cmcdc-no"}"` + title(description) + gt,
+        startCol < endCol ? endCol : text.originalLength(),
+        lt + "/span" + gt,
+      );
+    });
+  });
+}
+
 function annotateSourceCode(fileCoverage: FileCoverage, sourceStore: SourceStore): AnnotatedData {
   let codeArray: string[];
   let lineCoverageArray: LineCoverageInfo[];
@@ -274,7 +356,8 @@ function annotateSourceCode(fileCoverage: FileCoverage, sourceStore: SourceStore
     } as StructuredTextItem);
     annotateLines(fileCoverage, structured);
     //note: order is important, since statements typically result in spanning the whole line and doing branches late
-    //causes mismatched tags
+    //causes mismatched tags. Conditions are the innermost ranges.
+    annotateDecisions(fileCoverage, structured);
     annotateBranches(fileCoverage, structured);
     annotateFunctions(fileCoverage, structured);
     annotateStatements(fileCoverage, structured);

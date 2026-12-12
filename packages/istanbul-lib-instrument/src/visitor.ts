@@ -127,7 +127,11 @@ function constantTruthiness(node: Node): boolean | undefined {
       // a regular expression is an object even when the runtime doesn't support its flags
       return "regex" in node && node.regex ? true : Boolean(node.value);
     case "TemplateLiteral":
-      return node.expressions.length === 0 ? node.quasis[0].value.cooked !== "" : undefined;
+      // any text makes the string truthy, e.g. `btn-${size}`
+      if (node.quasis.some((quasi) => quasi.value.cooked)) {
+        return true;
+      }
+      return node.expressions.length === 0 ? false : undefined;
     case "Identifier":
       // a local variable named `undefined` is not supported
       return node.name === "undefined" ? false : undefined;
@@ -136,6 +140,8 @@ function constantTruthiness(node: Node): boolean | undefined {
     case "FunctionExpression":
     case "ArrowFunctionExpression":
     case "ClassExpression":
+    // `new` always returns an object
+    case "NewExpression":
       return true;
     // the value of `a = b` is `b`, e.g. the cached event handler of Vue templates
     // `_cache[0] || (_cache[0] = () => {})`
@@ -146,6 +152,10 @@ function constantTruthiness(node: Node): boolean | undefined {
     case "UnaryExpression": {
       if (node.operator === "void") {
         return false;
+      }
+      // the name of a type is never empty
+      if (node.operator === "typeof") {
+        return true;
       }
       if (node.operator === "!") {
         const truthiness = constantTruthiness(unwrap(node.argument));

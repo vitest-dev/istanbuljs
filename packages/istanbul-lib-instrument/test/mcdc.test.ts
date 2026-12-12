@@ -238,6 +238,7 @@ describe("decision data", () => {
     // in `args[0] && CONSTANT || args[1]`, a truthy constant ends the decision when
     // `args[0]` is truthy, a falsy constant goes on to `args[1]`
     const truthy = ["'a'", "1", "true", "1n", "/a/", "`a`", "[]", "{}", "!0", "!!'a'"];
+    truthy.push("`a-${b}`", "`${a}${b} `", "new A()", "new A", "typeof a", "!!typeof a");
     const assignments = [
       "(a = {})",
       "(a.b = (() => {}))",
@@ -254,7 +255,7 @@ describe("decision data", () => {
       ]);
     }
     const falsy = ["''", "0", "false", "0n", "null", "undefined", "``", "void 0", "!1", "!!''"];
-    falsy.push("(a = 0)", "(a = null)", "(a, 0)");
+    falsy.push("(a = 0)", "(a = null)", "(a, 0)", "!new A()", "!typeof a");
     for (const constant of falsy) {
       expect(conditions(`args[0] && ${constant} || args[1]`).vectors, constant).toEqual([
         "FF",
@@ -266,6 +267,9 @@ describe("decision data", () => {
 
     // not constant
     expect(conditions("args[0] && `${args[1]}`").conditions).toHaveLength(2);
+    expect(conditions("args[0] && `${args[1]}${args[2]}`").conditions).toHaveLength(2);
+    expect(conditions("args[0] && tag`a`").conditions).toHaveLength(2);
+    expect(conditions("args[0] && delete a.b").conditions).toHaveLength(2);
     expect(conditions("args[0] && -1").conditions).toHaveLength(2);
     expect(conditions("args[0] && NaN").conditions).toHaveLength(2);
     for (const expression of [

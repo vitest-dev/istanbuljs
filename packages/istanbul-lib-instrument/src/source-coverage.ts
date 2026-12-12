@@ -137,13 +137,14 @@ class SourceCoverage extends classes.FileCoverage {
     countsTrue.push(0);
   }
 
-  newDecision(loc: Range, conditions: Range[], vectors: string[]): number {
+  newDecision(loc: Range, conditions: Range[], vectors: string[], ignored: number[] = []): number {
     const d = this.meta.last.d;
 
     this.data.decisionMap![d] = {
       loc: cloneLocation(loc),
       conditions: conditions.map(cloneLocation),
       vectors,
+      ...(ignored.length > 0 && { ignored }),
     };
     this.data.d![d] = vectors.map(() => 0);
     this.meta.last.d += 1;

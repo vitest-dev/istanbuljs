@@ -404,14 +404,48 @@ describe("decision data", () => {
     expect(vectors).toEqual({ 0: { TT: 1 }, 1: { "T-": 1 } });
   });
 
-  it("keeps the conditions of ignored operands", () => {
+  it("ignores the conditions of ignored operands", () => {
+    // the ignored operand is a single condition, which is still part of the test vectors
     const { initialCoverage, vectors } = run(
       "output = args[0] && /* istanbul ignore next */ (args[1] || args[2]);",
       [1, 0, 1],
     );
     expect(initialCoverage.branchMap[0].locations).toHaveLength(1);
-    expect(initialCoverage.decisionMap![0].conditions).toHaveLength(2);
+    expect(initialCoverage.decisionMap![0]).toMatchObject({
+      conditions: [{ start: { column: 9 } }, { start: { column: 48 } }],
+      vectors: ["F-", "TF", "TT"],
+      ignored: [1],
+    });
     expect(vectors).toEqual({ 0: { TT: 1 } });
+
+    // e.g. a condition that can never be falsy
+    const code = "output = args[0] && args[1] && /* istanbul ignore next */ args[2];";
+    const last = run(code, [1, 1, 1]);
+    expect(last.initialCoverage.decisionMap![0]).toMatchObject({
+      vectors: ["F--", "TF-", "TTF", "TTT"],
+      ignored: [2],
+    });
+    expect(last.vectors).toEqual({ 0: { TTT: 1 } });
+    evaluate(last.generated, [0, 1, 1]);
+    evaluate(last.generated, [1, 0, 1]);
+    expect(createFileCoverage(fileCoverage()).toSummary().mcdc).toEqual({
+      total: 2,
+      covered: 2,
+      skipped: 1,
+      pct: 100,
+    });
+
+    const decisions = (expression: string) =>
+      Object.values(instrument(`output = ${expression};`).initialCoverage.decisionMap!);
+
+    // a hint before the first operand ignores the whole decision, unless it's in parentheses
+    expect(decisions("/* istanbul ignore next */ a && b")).toEqual([]);
+    expect(decisions("(/* istanbul ignore next */ a) && b")).toMatchObject([{ ignored: [0] }]);
+    expect(decisions("a || /* istanbul ignore next */ b || c")).toMatchObject([{ ignored: [1] }]);
+    // nothing is left to count
+    expect(decisions("(/* istanbul ignore next */ a) && /* istanbul ignore next */ b")).toEqual([]);
+    // the other hints are for statements
+    expect(decisions("a && /* istanbul ignore else */ b")[0]).not.toHaveProperty("ignored");
   });
 
   it("skips ignored decisions", () => {

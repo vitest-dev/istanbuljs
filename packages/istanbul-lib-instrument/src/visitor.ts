@@ -855,8 +855,11 @@ class VisitState {
   // ending the decision increments the hit count of the vector.
   coverDecision(node: Node): void {
     const conditions = this.findConditions(node);
+    // the conditions with an ignore hint are still evaluated and part of the test vectors,
+    // so that the other conditions can find their independence pairs, but are not counted
+    const ignored = conditions.flatMap((c, i) => (this.hintFor(c.node) === "next" ? [i] : []));
 
-    if (conditions.length < 2) {
+    if (conditions.length < 2 || ignored.length === conditions.length) {
       return;
     }
 
@@ -894,6 +897,7 @@ class VisitState {
       this.loc(unwrap(node)),
       conditions.map((c) => this.loc(unwrap(c.node))),
       vectors,
+      ignored,
     );
 
     const scope = this.varScopeFor(node);

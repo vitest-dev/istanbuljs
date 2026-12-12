@@ -231,12 +231,22 @@ describe("decision data", () => {
     });
     expect(unreachable.vectors).toEqual({ 0: { TT: 1 } });
 
-    // `args[0]` can't change the outcome, so it never gets an independence pair
-    expect(conditions("args[0] && 0 || args[1]").vectors).toEqual(["FF", "FT", "TF", "TT"]);
-    expect(conditions("(args[0] || {}) && args[1]").vectors).toEqual(["FF", "FT", "TF", "TT"]);
+    // conditions followed by the same condition whether they are truthy or falsy can't
+    // change the outcome, and are removed
+    const sameNext = run("output = (args[0] || {}) && args[1] && args[2];", [0, 1, 0]);
+    expect(sameNext.initialCoverage.decisionMap![0]).toMatchObject({
+      conditions: [{ start: { column: 28 } }, { start: { column: 39 } }],
+      vectors: ["F-", "TF", "TT"],
+    });
+    expect(sameNext.vectors).toEqual({ 0: { TF: 1 } });
+    expect(conditions("(a || (b || true)) && c && d").vectors).toEqual(["F-", "TF", "TT"]);
+    expect(conditions("(a && b && 0) || c || d").vectors).toEqual(["FF", "FT", "T-"]);
+    // both outcomes of the last evaluated condition end the decision, they are kept
+    expect(conditions("a && (b || true)").vectors).toEqual(["F-", "TF", "TT"]);
 
     // in `args[0] && CONSTANT || args[1]`, a truthy constant ends the decision when
-    // `args[0]` is truthy, a falsy constant goes on to `args[1]`
+    // `args[0]` is truthy. A falsy constant goes on to `args[1]` like a falsy `args[0]`
+    // does, which leaves only one condition.
     const truthy = ["'a'", "1", "true", "1n", "/a/", "`a`", "[]", "{}", "!0", "!!'a'"];
     truthy.push("`a-${b}`", "`${a}${b} `", "new A()", "new A", "typeof a", "!!typeof a");
     const assignments = [
@@ -257,11 +267,11 @@ describe("decision data", () => {
     const falsy = ["''", "0", "false", "0n", "null", "undefined", "``", "void 0", "!1", "!!''"];
     falsy.push("(a = 0)", "(a = null)", "(a, 0)", "!new A()", "!typeof a");
     for (const constant of falsy) {
-      expect(conditions(`args[0] && ${constant} || args[1]`).vectors, constant).toEqual([
+      expect(conditions(`args[0] && ${constant} || args[1]`), constant).toBeUndefined();
+      expect(conditions(`args[0] || ${constant} || args[1]`).vectors, constant).toEqual([
         "FF",
         "FT",
-        "TF",
-        "TT",
+        "T-",
       ]);
     }
 

@@ -170,24 +170,32 @@ function constantTruthiness(node: Node): boolean | undefined {
 
 // Links the conditions past the operands with a constant truthiness, which can't change
 // the outcome, and removes them. Conditions that can no longer be reached are removed too,
-// e.g. `a` in `true || a`.
+// e.g. `a` in `true || a`, and so are the ones followed by the same condition whether
+// they are truthy or falsy, e.g. `a` in `(a || true) && b`.
 function removeConstants(
   operands: Condition[],
   truthinessOf: (node: Node) => boolean | undefined,
 ): Condition[] {
-  const truthiness = operands.map(({ node }) => truthinessOf(unwrap(node)));
+  // the operand evaluated after the ones that can't change the outcome
+  const skipTo: (number | undefined)[] = operands.map(() => undefined);
+  const resolve = (i: number): number => (i === DECISION_END ? i : (skipTo[i] ?? i));
 
-  if (truthiness.every((t) => t === undefined)) {
-    return operands;
+  // the operands only link to later operands, which are resolved first
+  for (let i = operands.length - 1; i >= 0; i--) {
+    const truthiness = truthinessOf(unwrap(operands[i].node));
+    const whenTrue = resolve(operands[i].whenTrue);
+    const whenFalse = resolve(operands[i].whenFalse);
+
+    if (truthiness !== undefined) {
+      skipTo[i] = truthiness ? whenTrue : whenFalse;
+    } else if (whenTrue === whenFalse && whenTrue !== DECISION_END) {
+      skipTo[i] = whenTrue;
+    }
   }
 
-  // the next operand that is not constant, the operands only link to later operands
-  const resolve = (i: number): number => {
-    while (i !== DECISION_END && truthiness[i] !== undefined) {
-      i = truthiness[i] ? operands[i].whenTrue : operands[i].whenFalse;
-    }
-    return i;
-  };
+  if (skipTo.every((next) => next === undefined)) {
+    return operands;
+  }
 
   const reachable = new Set<number>();
   const visit = (next: number): void => {

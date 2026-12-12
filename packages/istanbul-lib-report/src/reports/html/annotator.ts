@@ -305,7 +305,9 @@ function annotateDecisions(fileCoverage: FileCoverage, structuredText: Structure
     const { conditions } = decision;
 
     conditions.forEach((meta, i) => {
-      if (pairs[name][i] || !structuredText[meta.start.line]) {
+      // an ignored condition is not missing a pair, even when it has none
+      const isIgnored = decision.ignored?.includes(i);
+      if ((!isIgnored && pairs[name][i]) || !structuredText[meta.start.line]) {
         return;
       }
       const startCol = meta.start.column;
@@ -316,13 +318,14 @@ function annotateDecisions(fileCoverage: FileCoverage, structuredText: Structure
       if (meta.end.line !== meta.start.line) {
         endCol = text.originalLength();
       }
-      const description =
-        `condition ${i + 1} of ${conditions.length} has no MC/DC independence pair, ` +
-        missingVectors(decision, hits[name], i) +
-        " (T: truthy, F: falsy, -: not evaluated, for each condition)";
+      const description = isIgnored
+        ? `condition ${i + 1} of ${conditions.length} is ignored for MC/DC`
+        : `condition ${i + 1} of ${conditions.length} has no MC/DC independence pair, ` +
+          missingVectors(decision, hits[name], i) +
+          " (T: truthy, F: falsy, -: not evaluated, for each condition)";
       text.wrap(
         startCol,
-        lt + 'span class="cmcdc-no"' + title(description) + gt,
+        lt + `span class="${isIgnored ? "cmcdc-skip" : "cmcdc-no"}"` + title(description) + gt,
         startCol < endCol ? endCol : text.originalLength(),
         lt + "/span" + gt,
       );

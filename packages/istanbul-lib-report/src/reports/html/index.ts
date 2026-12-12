@@ -123,6 +123,7 @@ function headerTemplate(details: TemplateData): string {
     const statements = metrics.statements.skipped;
     const branches = metrics.branches.skipped;
     const functions = metrics.functions.skipped;
+    const conditions = metrics.mcdc?.skipped ?? 0;
 
     const countLabel = (c: number, label: string, plural: string): string[] | string =>
       c === 0 ? [] : `${c} ${label}${c === 1 ? "" : plural}`;
@@ -130,6 +131,7 @@ function headerTemplate(details: TemplateData): string {
       countLabel(statements, "statement", "s"),
       countLabel(functions, "function", "s"),
       countLabel(branches, "branch", "es"),
+      countLabel(conditions, "MC/DC condition", "s"),
     );
 
     if (skips.length === 0) {

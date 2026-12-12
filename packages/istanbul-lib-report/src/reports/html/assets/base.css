@@ -428,6 +428,11 @@ table.coverage td span.cline-any {
   background: var(--color-skip-bg) !important;
   color: var(--color-skip);
 }
+/* condition ignored for MC/DC */
+.cmcdc-skip {
+  background: var(--color-skip-bg);
+  color: var(--color-skip);
+}
 
 span.cline-neutral {
   background: var(--color-neutral);

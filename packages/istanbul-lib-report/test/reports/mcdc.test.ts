@@ -48,6 +48,13 @@ const a = (): FileCoverageData => ({
   d: { 0: [1, 0, 1, 1, 0] },
 });
 
+// `isNotRevoked` is ignored
+const ignored = (): FileCoverageData => {
+  const data = a();
+  data.decisionMap![0].ignored = [2];
+  return data;
+};
+
 // instrumented without `mcdc`
 const b = (): FileCoverageData => ({
   path: "/src/b.js",
@@ -185,6 +192,20 @@ describe("console reports", () => {
       `);
   });
 
+  it("lcov has MCDC records for ignored conditions", () => {
+    const output = report(new LcovOnlyReport({ file: "-", projectRoot: "/" }), ignored());
+    expect(output.split("\n").filter((line) => /^(MCDC|MCF|MCH):/.test(line))).toEqual([
+      "MCDC:2,3,t,0,0,isOwner",
+      "MCDC:2,3,f,0,0,isOwner",
+      "MCDC:2,3,t,1,1,isShared",
+      "MCDC:2,3,f,1,1,isShared",
+      "MCDC:2,3,t,0,2,isNotRevoked",
+      "MCDC:2,3,f,0,2,isNotRevoked",
+      "MCF:6",
+      "MCH:2",
+    ]);
+  });
+
   it("lcov leaves out decisions that it can't tell apart", () => {
     // `x = (a && b) ? (c || d) : 0;` has two decisions of 2 conditions on line 1
     const and = {
@@ -279,6 +300,32 @@ describe("html report", () => {
           "(T: truthy, F: falsy, -: not evaluated, for each condition)",
       ],
     ]);
+  });
+
+  it("marks the ignored conditions as skipped", () => {
+    const read = render(ignored());
+    const file = read("a.js.html");
+
+    expect(file).toMatch(/<span class="strong">50% <\/span>\s*<span class="quiet">MC\/DC/);
+    expect(file).toMatch(
+      /<span class="strong">1 MC\/DC condition<\/span>\s*<span class="quiet">Ignored/,
+    );
+    expect(read("index.html")).toContain('<td data-value="2" class="abs medium">1/2</td>');
+
+    const marked = [
+      ...file.matchAll(/<span class="(cmcdc-\w+)" title="([^"]*)" >([^<]*)<\/span>/g),
+    ];
+    expect(marked.map(([, name, title, text]) => [text, name, title])).toEqual([
+      ["isOwner", "cmcdc-no", expect.stringContaining("condition 1 of 3 has no MC/DC")],
+      ["isNotRevoked", "cmcdc-skip", "condition 3 of 3 is ignored for MC/DC"],
+    ]);
+
+    // also when the ignored condition has an independence pair
+    const covered = ignored();
+    covered.decisionMap![0].ignored = [1];
+    expect(render(covered)("a.js.html")).toContain(
+      '<span class="cmcdc-skip" title="condition 2 of 3 is ignored for MC/DC" >isShared</span>',
+    );
   });
 
   it("suggests a whole independence pair when no vector of one was hit", () => {

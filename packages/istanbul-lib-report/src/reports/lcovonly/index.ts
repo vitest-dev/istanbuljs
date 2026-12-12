@@ -99,6 +99,9 @@ class LcovOnlyReport extends ReportBase {
  * writes the `MCDC` records of LCOV 2.2 and later, and returns the number of records and
  * the sensitized ones. Both senses of a condition are sensitized when the condition has an
  * independence pair.
+ *
+ * The ignored conditions are written like the other ones. A group must have a record for
+ * each of its conditions, and LCOV before 2.5 can't parse the flag of unreachable ones.
  */
 function writeMcdc(
   writer: ContentWriter,

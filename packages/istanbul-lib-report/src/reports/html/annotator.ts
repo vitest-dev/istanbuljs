@@ -8,6 +8,8 @@ import InsertionText from "./insertion-text";
 
 const lt = "\u0001";
 const gt = "\u0002";
+// stands for an `&` that `customEscape` must keep, since it starts an entity already escaped
+const amp = "\u0003";
 const RE_LT = /</g;
 const RE_GT = />/g;
 const RE_AMP = /&/g;
@@ -15,6 +17,16 @@ const RE_AMP = /&/g;
 var RE_lt = /\u0001/g;
 // eslint-disable-next-line
 var RE_gt = /\u0002/g;
+// eslint-disable-next-line
+var RE_amp = /\u0003/g;
+const RE_ATTR_SPECIAL = /[&<>"']/g;
+const ATTR_ENTITIES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
 
 /** allows the optional `skip` marker some instrumenters place on metadata */
 type MaybeSkipped<T> = T & { skip?: boolean };
@@ -45,18 +57,25 @@ export interface AnnotatedData {
   maxLines: number;
 }
 
-function title(str: string): string {
-  return ' title="' + str + '" ';
+/**
+ * The tooltip of an annotation. The report's `tooltip.js` turns it into a popover that opens on
+ * click, keeping the native `title` only for viewers without JavaScript.
+ */
+export function title(str: string): string {
+  const escaped = String(str).replace(RE_ATTR_SPECIAL, (c) => ATTR_ENTITIES[c]);
+  return ' title="' + escaped.replace(RE_AMP, amp) + '" ';
 }
 
-function customEscape(text: string): string {
+/** HTML-escapes annotated code, turning the placeholders of its tags back into the tags */
+export function customEscape(text: string): string {
   text = String(text);
   return text
     .replace(RE_AMP, "&amp;")
     .replace(RE_LT, "&lt;")
     .replace(RE_GT, "&gt;")
     .replace(RE_lt, "<")
-    .replace(RE_gt, ">");
+    .replace(RE_gt, ">")
+    .replace(RE_amp, "&");
 }
 
 function annotateLines(fileCoverage: FileCoverage, structuredText: StructuredTextItem[]): void {
@@ -91,7 +110,7 @@ function annotateStatements(
       'span class="' +
       (meta.skip ? "cstat-skip" : "cstat-no") +
       '"' +
-      title("statement not covered") +
+      title(meta.skip ? "statement is ignored" : "statement not covered") +
       gt;
     const closeSpan = lt + "/span" + gt;
     let text;
@@ -127,7 +146,7 @@ function annotateFunctions(fileCoverage: FileCoverage, structuredText: Structure
       'span class="' +
       (meta.skip ? "fstat-skip" : "fstat-no") +
       '"' +
-      title("function not covered") +
+      title(meta.skip ? "function is ignored" : "function not covered") +
       gt;
     const closeSpan = lt + "/span" + gt;
     let text;
@@ -197,7 +216,7 @@ function annotateBranches(fileCoverage: FileCoverage, structuredText: Structured
           " " +
           (meta.skip ? "cbranch-skip" : "cbranch-no") +
           '"' +
-          title("branch not covered") +
+          title(meta.skip ? "branch is ignored" : "branch not covered") +
           gt;
         closeSpan = lt + "/span" + gt;
 
@@ -228,7 +247,9 @@ function annotateBranches(fileCoverage: FileCoverage, structuredText: Structured
                 'span class="' +
                 (meta.skip ? "skip-if-branch" : "missing-if-branch") +
                 '"' +
-                title((i === 0 ? "if" : "else") + " path not taken") +
+                title(
+                  (i === 0 ? "if" : "else") + (meta.skip ? " path is ignored" : " path not taken"),
+                ) +
                 gt +
                 (i === 0 ? "I" : "E") +
                 lt +

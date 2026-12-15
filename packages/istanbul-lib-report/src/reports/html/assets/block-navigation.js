@@ -28,11 +28,16 @@ var jumpToCode = (function init() {
   function makeCurrent(index) {
     toggleClass(index);
     currentIndex = index;
-    missingCoverageElements.item(index).scrollIntoView({
+    var element = missingCoverageElements.item(index);
+    element.scrollIntoView({
       behavior: "smooth",
       block: "center",
       inline: "center",
     });
+    // annotations made focusable by tooltip.js then open their tooltip with Enter
+    if (element.tabIndex >= 0) {
+      element.focus({ preventScroll: true });
+    }
   }
 
   function goToPrevious() {

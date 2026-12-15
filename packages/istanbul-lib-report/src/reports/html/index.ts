@@ -55,6 +55,7 @@ interface TemplateData {
   base: { css: string };
   sorter: { js: string; image: string };
   blockNavigation: { js: string };
+  tooltip: { js: string };
   theme: { js: string };
   prettify: { js: string; css: string };
   favicon: string;
@@ -186,6 +187,7 @@ function footerTemplate(details: TemplateData): string {
         </script>
         <script src="${html.escape(details.sorter.js)}"></script>
         <script src="${html.escape(details.blockNavigation.js)}"></script>
+        <script src="${html.escape(details.tooltip.js)}"></script>
     </body>
 </html>
     `;
@@ -377,6 +379,9 @@ class HtmlReport extends ReportBase {
     };
     templateData.blockNavigation = {
       js: linkMapper.assetPath(node, "block-navigation.js"),
+    };
+    templateData.tooltip = {
+      js: linkMapper.assetPath(node, "tooltip.js"),
     };
     templateData.theme = {
       js: linkMapper.assetPath(node, "theme.js"),

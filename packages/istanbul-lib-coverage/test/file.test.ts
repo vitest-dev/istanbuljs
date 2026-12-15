@@ -1415,3 +1415,69 @@ describe("merging ranges with unknown end columns", () => {
     expect(a.b).toEqual({ 0: [1, 1] });
   });
 });
+
+describe("optional chain branches", () => {
+  const loc = (sl: number, sc: number, el: number, ec: number): Range => ({
+    start: { line: sl, column: sc },
+    end: { line: el, column: ec },
+  });
+
+  // const x = o?.a.b?.c || d;
+  const coverage = (b: Record<string, number[]>) =>
+    new FileCoverage({
+      path: "/path/to/file",
+      statementMap: {},
+      fnMap: {},
+      branchMap: {
+        0: {
+          type: "binary-expr",
+          line: 1,
+          loc: loc(1, 10, 1, 24),
+          locations: [loc(1, 10, 1, 19), loc(1, 23, 1, 24)],
+        },
+        1: {
+          type: "optional-chain",
+          line: 1,
+          loc: loc(1, 10, 1, 14),
+          locations: [loc(1, 11, 1, 14), loc(1, 11, 1, 13)],
+        },
+        2: {
+          type: "optional-chain",
+          line: 1,
+          loc: loc(1, 10, 1, 19),
+          locations: [loc(1, 16, 1, 19), loc(1, 16, 1, 18)],
+        },
+      },
+      s: {},
+      f: {},
+      b,
+    });
+
+  it("merges the hits of each link", () => {
+    const a = coverage({ 0: [2, 1], 1: [1, 1], 2: [1, 1] });
+    a.merge(coverage({ 0: [1, 1], 1: [0, 1], 2: [0, 1] }));
+
+    expect(a.b).toEqual({ 0: [3, 2], 1: [1, 2], 2: [1, 2] });
+    expect(Object.values(a.branchMap).map((b) => b.type)).toEqual([
+      "binary-expr",
+      "optional-chain",
+      "optional-chain",
+    ]);
+  });
+
+  it("counts the continuation and the short-circuit of each link as branches", () => {
+    const fc = coverage({ 0: [1, 0], 1: [1, 0], 2: [0, 1] });
+
+    expect(fc.toSummary().branches).toEqual({ total: 6, covered: 3, skipped: 0, pct: 50 });
+    expect(fc.getBranchCoverageByLine()).toEqual({
+      1: { covered: 3, total: 6, coverage: 50 },
+    });
+  });
+
+  it("resets the hits of each link", () => {
+    const fc = coverage({ 0: [1, 0], 1: [1, 0], 2: [0, 1] });
+    fc.resetHits();
+
+    expect(fc.b).toEqual({ 0: [0, 0], 1: [0, 0], 2: [0, 0] });
+  });
+});

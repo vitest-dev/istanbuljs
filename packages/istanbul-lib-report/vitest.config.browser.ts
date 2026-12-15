@@ -6,7 +6,7 @@ import pkg from "./package.json" with { type: "json" };
 export default defineProject({
   test: {
     name: { label: `${pkg.name} (browser)`, color: "magenta" },
-    include: ["test/browser/**/*.test.tsx"],
+    include: ["test/browser/**/*.test.{ts,tsx}"],
     browser: {
       enabled: true,
       headless: true,

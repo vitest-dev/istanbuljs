@@ -7,6 +7,7 @@ import {
   addHits,
   findNearestContainer,
   addNearestContainerHits,
+  mergeByLocation,
 } from "../src/file-coverage";
 import type { FileCoverageData, Range } from "../src/file-coverage";
 
@@ -1413,5 +1414,257 @@ describe("merging ranges with unknown end columns", () => {
 
     expect(a.branchMap).toEqual({ 0: branch(30, 60) });
     expect(a.b).toEqual({ 0: [1, 1] });
+  });
+});
+
+describe("merge with identical maps", () => {
+  const range = (sl: number, sc: number, el: number, ec: number): Range => ({
+    start: { line: sl, column: sc },
+    end: { line: el, column: ec },
+  });
+
+  // coverage of one file with fixed maps; `first` and `second` differ only in counters
+  const data = (counters: Pick<FileCoverageData, "s" | "f" | "b">): FileCoverageData => ({
+    path: "/source.ts",
+    statementMap: { 0: range(1, 0, 1, 10), 1: range(2, 0, 4, 1), 2: range(3, 2, 3, 20) },
+    fnMap: {
+      0: { name: "foo", decl: range(2, 9, 2, 12), loc: range(2, 15, 4, 1), line: 2 },
+      1: { name: "bar", decl: range(5, 9, 5, 12), loc: range(5, 15, 7, 1), line: 5 },
+    },
+    branchMap: {
+      0: { type: "if", line: 3, loc: range(3, 2, 3, 20), locations: [range(3, 2, 3, 20)] },
+      1: {
+        type: "binary-expr",
+        line: 6,
+        loc: range(6, 9, 6, 30),
+        locations: [range(6, 9, 6, 15), range(6, 19, 6, 25), range(6, 29, 6, 30)],
+      },
+    },
+    ...counters,
+  });
+  const first = () =>
+    data({ s: { 0: 1, 1: 0, 2: 2 }, f: { 0: 1, 1: 0 }, b: { 0: [1], 1: [0, 1, 2] } });
+  const second = () =>
+    data({ s: { 0: 1, 1: 1, 2: 0 }, f: { 0: 0, 1: 3 }, b: { 0: [2], 1: [1, 0, 0] } });
+
+  // merges with `FileCoverage#merge` and with the location-based merge
+  const mergeBoth = (a: FileCoverageData, b: FileCoverageData) => {
+    const fast = new FileCoverage(structuredClone(a));
+    const before = fast.statementMap;
+    fast.merge(new FileCoverage(structuredClone(b)));
+
+    const slow = structuredClone(a);
+    mergeByLocation(slow, structuredClone(b));
+
+    return { fast: fast.data, slow, fastPath: fast.statementMap === before };
+  };
+
+  it("adds counters in place", () => {
+    const a = new FileCoverage(first());
+    const { s, f, b } = a;
+    a.merge(new FileCoverage(second()));
+
+    expect(a.s).toBe(s);
+    expect(a.f).toBe(f);
+    expect(a.b).toBe(b);
+    expect(a.s).toEqual({ 0: 2, 1: 1, 2: 2 });
+    expect(a.f).toEqual({ 0: 1, 1: 3 });
+    expect(a.b).toEqual({ 0: [3], 1: [1, 1, 2] });
+  });
+
+  it("matches the location-based merge", () => {
+    const result = mergeBoth(first(), second());
+
+    expect(result.fastPath).toBe(true);
+    expect(result.fast).toEqual(result.slow);
+  });
+
+  it("adds logical truthiness counters", () => {
+    const a = { ...first(), bT: { 0: [1], 1: [0, 1, 0] } };
+    const b = { ...second(), bT: { 0: [1], 1: [1, 0, 0] } };
+    const result = mergeBoth(a, b);
+
+    expect(result.fastPath).toBe(true);
+    expect(result.fast).toEqual(result.slow);
+    expect(result.fast.bT).toEqual({ 0: [2], 1: [1, 1, 0] });
+  });
+
+  it("keeps logical truthiness counters when only one side tracks them", () => {
+    const a = { ...first(), bT: { 0: [1], 1: [0, 1, 0] } };
+
+    for (const result of [mergeBoth(a, second()), mergeBoth(second(), a)]) {
+      expect(result.fastPath).toBe(true);
+      expect(result.fast).toEqual(result.slow);
+    }
+  });
+
+  it("ignores function names, keeping this side's mapping", () => {
+    const b = second();
+    b.fnMap[0].name = "renamed";
+    const result = mergeBoth(first(), b);
+
+    expect(result.fastPath).toBe(true);
+    expect(result.fast).toEqual(result.slow);
+    expect(result.fast.fnMap[0].name).toBe("foo");
+  });
+
+  it.each<[string, (d: FileCoverageData) => void]>([
+    [
+      "an extra statement",
+      (d) => {
+        d.statementMap[3] = range(8, 0, 8, 5);
+        d.s[3] = 1;
+      },
+    ],
+    ["a statement location", (d) => (d.statementMap[1].end.column = 2)],
+    ["a function location", (d) => (d.fnMap[1].loc.start.line = 4)],
+    ["a branch type", (d) => (d.branchMap[0].type = "cond-expr")],
+    ["a branch location", (d) => (d.branchMap[1].locations[2].end.column = 31)],
+    [
+      "the number of branch locations",
+      (d) => {
+        d.branchMap[1].locations.pop();
+        d.b[1].pop();
+      },
+    ],
+    ["an unknown end column", (d) => (d.statementMap[2].end.column = null as unknown as number)],
+    [
+      "non-index keys",
+      (d) => {
+        d.statementMap = { 1: d.statementMap[0], 2: d.statementMap[1], 3: d.statementMap[2] };
+        d.s = { 1: d.s[0], 2: d.s[1], 3: d.s[2] };
+      },
+    ],
+  ])("falls back to the location-based merge for %s", (_, change) => {
+    const b = second();
+    change(b);
+
+    for (const result of [mergeBoth(first(), b), mergeBoth(b, first())]) {
+      expect(result.fastPath).toBe(false);
+      expect(result.fast).toEqual(result.slow);
+    }
+  });
+
+  it("falls back when locations repeat, as the location-based merge collapses them", () => {
+    const a = first();
+    const b = second();
+    a.statementMap[2] = range(1, 0, 1, 10);
+    b.statementMap[2] = range(1, 0, 1, 10);
+    const result = mergeBoth(a, b);
+
+    expect(result.fastPath).toBe(false);
+    expect(result.fast).toEqual(result.slow);
+    expect(result.fast.s).toEqual({ 0: 2, 1: 1 });
+  });
+
+  it("falls back when function names conflict, as the location-based merge renames them", () => {
+    const a = first();
+    const b = second();
+    a.fnMap[1].name = "foo";
+    b.fnMap[1].name = "foo";
+    const result = mergeBoth(a, b);
+
+    expect(result.fastPath).toBe(false);
+    expect(result.fast).toEqual(result.slow);
+    expect(result.fast.fnMap[1].name).toBe("foo_2");
+  });
+
+  it("uses the fast path after a location-based merge removed repeats", () => {
+    const a = first();
+    const b = second();
+    a.statementMap[2] = range(1, 0, 1, 10);
+    b.statementMap[2] = range(1, 0, 1, 10);
+    const merged = new FileCoverage(a);
+    merged.merge(new FileCoverage(b));
+
+    const { statementMap } = merged;
+    merged.merge(new FileCoverage(structuredClone(merged.data)));
+
+    expect(merged.statementMap).toBe(statementMap);
+    expect(merged.s).toEqual({ 0: 4, 1: 2 });
+  });
+
+  it("returns early for `all` coverage on either side", () => {
+    const placeholder = () => ({ ...second(), all: true });
+
+    const a = new FileCoverage(first());
+    a.merge(new FileCoverage(placeholder()));
+    expect(a.data).toEqual(first());
+
+    const b = new FileCoverage(placeholder());
+    const other = new FileCoverage(first());
+    b.merge(other);
+    expect(b.data).toBe(other.data);
+  });
+
+  it("matches the location-based merge for random merge chains", () => {
+    // xorshift, so failures are reproducible
+    let seed = 0x9e3779b9;
+    const random = (n: number) => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return (seed >>> 0) % n;
+    };
+
+    // small ranges, so that maps often repeat locations and function names
+    const randomRange = () => {
+      const line = 1 + random(5);
+      return range(line, random(3), line + random(2), random(3));
+    };
+
+    const randomMaps = () => {
+      const statementMap: FileCoverageData["statementMap"] = {};
+      const fnMap: FileCoverageData["fnMap"] = {};
+      const branchMap: FileCoverageData["branchMap"] = {};
+      for (let i = 0; i < 1 + random(8); i++) statementMap[i] = randomRange();
+      for (let i = 0; i < random(4); i++) {
+        fnMap[i] = { name: `fn${random(3)}`, decl: randomRange(), loc: randomRange(), line: 1 };
+      }
+      for (let i = 0; i < random(4); i++) {
+        const locations = Array.from({ length: 1 + random(3) }, randomRange);
+        branchMap[i] = { type: "if", line: 1, loc: locations[0], locations };
+      }
+      return { statementMap, fnMap, branchMap };
+    };
+
+    const withCounters = (maps: ReturnType<typeof randomMaps>): FileCoverageData => {
+      const d: FileCoverageData = {
+        path: "/source.ts",
+        ...structuredClone(maps),
+        s: {},
+        f: {},
+        b: {},
+        bT: {},
+      };
+      for (const i in d.statementMap) d.s[i] = random(3);
+      for (const i in d.fnMap) d.f[i] = random(3);
+      for (const [i, branch] of Object.entries(d.branchMap)) {
+        d.b[i] = branch.locations.map(() => random(3));
+        d.bT![i] = branch.locations.map(() => random(3));
+      }
+      return d;
+    };
+
+    let fastPaths = 0;
+    let slowPaths = 0;
+    for (let run = 0; run < 200; run++) {
+      const maps = randomMaps();
+      const fast = new FileCoverage(withCounters(maps));
+      const slow = structuredClone(fast.data);
+
+      for (let i = 0; i < 6; i++) {
+        const other = withCounters(random(4) === 0 ? randomMaps() : maps);
+        const before = fast.statementMap;
+        fast.merge(new FileCoverage(structuredClone(other)));
+        mergeByLocation(slow, other);
+        expect(fast.data).toEqual(slow);
+        if (fast.statementMap === before) fastPaths++;
+        else slowPaths++;
+      }
+    }
+
+    expect(fastPaths).toBeGreaterThan(100);
+    expect(slowPaths).toBeGreaterThan(100);
   });
 });

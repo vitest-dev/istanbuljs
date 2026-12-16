@@ -1,6 +1,8 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import { commands } from "vitest/browser";
 
+import type { HtmlOptions } from "../../src/reports/html/index";
+
 const reportTitle = (entity: string) => `Code coverage report for ${entity}`;
 
 function createFrame(src: string): Promise<Window> {
@@ -25,6 +27,29 @@ function blobUrl(html: string): string {
 async function openReport(hash = ""): Promise<Window> {
   const report = await commands.renderSingleFileReport();
   return createFrame(blobUrl(report) + hash);
+}
+
+/**
+ * inserts the report with `innerHTML`, like the HTML viewer of GitHub's pull request artifacts,
+ * under its Content Security Policy. The viewer has a script of its own, which counts its runs.
+ */
+async function insertReport(options?: HtmlOptions): Promise<Window> {
+  const report = await commands.renderSingleFileReport(options);
+  const frame = await createFrame(
+    blobUrl(`<!doctype html>
+<html>
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">
+  <script>window.viewerRuns = (window.viewerRuns ?? 0) + 1;</script>
+</head>
+<body></body>
+</html>`),
+  );
+
+  frame.document.body.innerHTML = report;
+  frame.document.dispatchEvent(new Event("DOMContentLoaded"));
+
+  return frame;
 }
 
 function link(frame: Window, text: string): HTMLAnchorElement {
@@ -85,7 +110,8 @@ describe("single-file html report", () => {
 
     await shows(frame, "All files");
     expect(query(frame, "#view table.coverage-summary")).toHaveLength(1);
-    // one sorter per sortable column: `addSorting` ran once
+    // the starter of the scripts removed itself without running them again
+    expect(query(frame, "img[onerror]")).toHaveLength(0);
     expect(query(frame, "#view .sorter")).toHaveLength(
       query(frame, "#view th:not([data-nosort])").length,
     );
@@ -330,5 +356,38 @@ describe("single-file html report", () => {
     select.dispatchEvent(new Event("change"));
 
     await expect.poll(() => frame.document.documentElement.dataset.theme).toBe("legacy");
+  });
+
+  it("runs the scripts when the report is inserted with innerHTML", async () => {
+    const frame = await insertReport();
+
+    await expect
+      .poll(() => typeof (frame as Window & { addSorting?: unknown }).addSorting)
+      .toBe("function");
+    expect(query(frame, "img[onerror]")).toHaveLength(0);
+    expect(query(frame, "#view .sorter")).toHaveLength(
+      query(frame, "#view th:not([data-nosort])").length,
+    );
+
+    link(frame, "project/src/nested").click();
+    await expect
+      .poll(() => frame.document.querySelector("#view h1")?.textContent)
+      .toBe("All files project/src/nested");
+
+    link(frame, "uncovered.js").click();
+    await expect.poll(() => query(frame, "#view pre span.kwd").length).toBeGreaterThan(0);
+    expect(query(frame, "#coverage-tooltip")).toHaveLength(1);
+
+    // the script of the page around the report ran only once
+    expect((frame as Window & { viewerRuns?: number }).viewerRuns).toBe(1);
+  });
+
+  it("keeps a fixed theme when the report is inserted with innerHTML", async () => {
+    const frame = await insertReport({ theme: "legacy" });
+
+    await expect
+      .poll(() => typeof (frame as Window & { addSorting?: unknown }).addSorting)
+      .toBe("function");
+    expect(frame.document.documentElement.dataset.theme).toBe("legacy");
   });
 });

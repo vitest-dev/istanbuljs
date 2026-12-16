@@ -146,6 +146,20 @@ describe("html report singleFile option", () => {
     expect(report).not.toContain("function initThemePicker(");
   });
 
+  it("starts the scripts from the last element of the body", () => {
+    const report = renderSingleFileReport();
+    const starter = report.lastIndexOf('<img hidden alt="" src="data:,"');
+
+    expect(starter).toBeGreaterThan(report.lastIndexOf("</script>"));
+    expect(report.slice(starter)).toMatch(
+      /^<img [^>]*onerror="[^"]*this\.remove\(\);">\n<\/body>\n<\/html>\n$/,
+    );
+    expect(report.slice(starter)).not.toContain("dataset.theme");
+    expect(renderSingleFileReport({ theme: "dark" })).toContain(
+      "document.documentElement.dataset.theme = &quot;dark&quot;;",
+    );
+  });
+
   it("inlines each script whole, escaping what would end it early", () => {
     const report = renderSingleFileReport();
     const assets = path.resolve(import.meta.dirname, "../../../src/reports/html/assets");

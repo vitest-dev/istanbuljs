@@ -1,6 +1,6 @@
 {
   "name": "@vitest/istanbul-lib-source-maps",
-  "version": "2.1.2",
+  "version": "2.2.0",
   "description": "Source maps support for istanbul",
   "keywords": [
     "istanbul",

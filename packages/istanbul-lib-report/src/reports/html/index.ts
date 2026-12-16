@@ -421,6 +421,29 @@ function singleFileCss(): string {
 `;
 }
 
+/**
+ * Starts the report's scripts where the report is inserted with `innerHTML`, which leaves its
+ * `<script>` elements inert but still runs inline event handlers, like the HTML viewer of GitHub's
+ * pull request artifacts. The scripts before it have already run when the page loads normally.
+ * Only the scripts inserted with the report are started, not those of the page around it, and
+ * the fixed theme on `<html>`, which `innerHTML` drops, is applied again.
+ */
+function singleFileScriptStarter(theme: HtmlTheme | undefined): string {
+  return `
+if (typeof addSorting !== "function") {
+  ${theme ? `document.documentElement.dataset.theme = "${theme}";` : ""}
+  for (const script of this.parentNode.querySelectorAll("script:not([type])")) {
+    if (script.compareDocumentPosition(this) & Node.DOCUMENT_POSITION_FOLLOWING) {
+      const copy = document.createElement("script");
+      copy.textContent = script.textContent;
+      script.replaceWith(copy);
+    }
+  }
+}
+
+this.remove();`;
+}
+
 /** a script's source, safe to place in an inline `<script>` */
 function inlineScript(name: string): string {
   return `<script>\n${readAsset(name)
@@ -712,7 +735,9 @@ ${singleFileHead(templateData)}
   }
 
   onEnd(): void {
-    this.singleFileWriter?.write("</body>\n</html>\n");
+    this.singleFileWriter?.write(
+      `<img hidden alt="" src="data:," onerror="${html.escape(singleFileScriptStarter(this.theme))}">\n</body>\n</html>\n`,
+    );
     this.singleFileWriter?.close();
     this.singleFileWriter = undefined;
   }

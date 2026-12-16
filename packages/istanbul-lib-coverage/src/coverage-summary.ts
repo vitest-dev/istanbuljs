@@ -27,16 +27,18 @@ export interface CoverageSummaryData {
   functions: Totals;
   branches: Totals;
   branchesTrue?: Totals;
+  /** conditions of MC/DC decisions; only present when coverage has MC/DC data */
+  mcdc?: Totals;
 }
 
-function blankSummary(): CoverageSummaryData {
-  const empty = (): Totals => ({
-    total: 0,
-    covered: 0,
-    skipped: 0,
-    pct: "Unknown",
-  });
+const empty = (): Totals => ({
+  total: 0,
+  covered: 0,
+  skipped: 0,
+  pct: "Unknown",
+});
 
+function blankSummary(): CoverageSummaryData {
   return {
     lines: empty(),
     statements: empty(),
@@ -70,6 +72,7 @@ class CoverageSummary {
   declare readonly functions: Totals;
   declare readonly branches: Totals;
   declare readonly branchesTrue: Totals | undefined;
+  declare readonly mcdc: Totals | undefined;
 
   /**
    * @constructor
@@ -92,11 +95,12 @@ class CoverageSummary {
    * @param obj - another coverage summary object
    */
   merge(obj: CoverageSummary): this {
-    const keys = ["lines", "statements", "branches", "functions", "branchesTrue"] as const;
+    const keys = ["lines", "statements", "branches", "functions", "branchesTrue", "mcdc"] as const;
     keys.forEach((key) => {
       const theirs = obj[key];
       if (theirs) {
-        const mine = this[key]!;
+        // `mcdc` is added once a summary with MC/DC data is merged in
+        const mine = (this.data[key] ??= empty());
         mine.total += theirs.total;
         mine.covered += theirs.covered;
         mine.skipped += theirs.skipped;
@@ -123,7 +127,14 @@ class CoverageSummary {
   }
 }
 
-dataProperties(CoverageSummary, ["lines", "statements", "functions", "branches", "branchesTrue"]);
+dataProperties(CoverageSummary, [
+  "lines",
+  "statements",
+  "functions",
+  "branches",
+  "branchesTrue",
+  "mcdc",
+]);
 
 export function isCoverageSummary(obj: unknown): obj is CoverageSummary {
   if (obj instanceof CoverageSummary) {

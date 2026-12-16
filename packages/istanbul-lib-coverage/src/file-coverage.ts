@@ -6,7 +6,11 @@ Copyrights licensed under the New BSD License. See the accompanying LICENSE file
 import { CoverageSummary } from "./coverage-summary";
 import type { CoverageSummaryData, Totals } from "./coverage-summary";
 import dataProperties from "./data-properties";
+import { independencePairs, keyFromDecision, mcdcTotals, resolveDecisionEndColumns } from "./mcdc";
+import type { DecisionMapping, IndependencePair } from "./mcdc";
 import percent from "./percent";
+
+export type { DecisionMapping, IndependencePair } from "./mcdc";
 
 /** a single location in a source file: 1-based line, 0-based column */
 export interface Location {
@@ -50,6 +54,10 @@ export interface FileCoverageData {
   b: Record<string, number[]>;
   /** hit counts for logical branch truthiness; only present when reportLogic is enabled */
   bT?: Record<string, number[]>;
+  /** MC/DC decisions; only present when `mcdc` is enabled */
+  decisionMap?: Record<string, DecisionMapping>;
+  /** hit counts of the MC/DC test vectors of each decision; only present when `mcdc` is enabled */
+  d?: Record<string, number[]>;
   /** marks coverage produced by the `--all` option (empty placeholder coverage) */
   all?: boolean;
 }
@@ -65,7 +73,7 @@ export interface Coverage {
 type Hits = number | number[];
 
 // returns a data object that represents empty coverage
-function emptyCoverage(filePath: string, reportLogic: boolean): FileCoverageData {
+function emptyCoverage(filePath: string, reportLogic: boolean, mcdc: boolean): FileCoverageData {
   const cov: FileCoverageData = {
     path: filePath,
     statementMap: {},
@@ -76,6 +84,10 @@ function emptyCoverage(filePath: string, reportLogic: boolean): FileCoverageData
     b: {},
   };
   if (reportLogic) cov.bT = {};
+  if (mcdc) {
+    cov.decisionMap = {};
+    cov.d = {};
+  }
   return cov;
 }
 
@@ -228,6 +240,8 @@ const mergeProp = <H extends Hits, T>(
   bHits: Record<string, H>,
   bMap: Record<string, T>,
   itemKey: (item: T) => string = keyFromLoc as unknown as (item: T) => string,
+  // whether an unmatched item gets the hits of the nearest item containing it
+  useContainers = true,
 ): [Record<string, H>, Record<string, T>] => {
   let hasUnknownEndColumns = false;
 
@@ -259,7 +273,7 @@ const mergeProp = <H extends Hits, T>(
     const bValue = bItems[key];
     if (!bValue) {
       // not an identified range in b, but might be contained by one
-      aItemHits = addNearestContainerHits(aItem, aItemHits, bMap, bHits);
+      if (useContainers) aItemHits = addNearestContainerHits(aItem, aItemHits, bMap, bHits);
     } else {
       // is an identified range in b, so add the hits together
       aItemHits = addHits(aItemHits, bValue[0]);
@@ -271,9 +285,10 @@ const mergeProp = <H extends Hits, T>(
     let bItemHits = bValue[0];
     const bItem = bValue[1];
     if (mergedItems[key]) continue;
-    // not an identified range in b, but might be contained by one
-    bItemHits = addNearestContainerHits(bItem, bItemHits, aMap, aHits);
-    mergedItems[key] = [bItemHits, bItem];
+    // not an identified range in a, but might be contained by one
+    if (useContainers) bItemHits = addNearestContainerHits(bItem, bItemHits, aMap, aHits);
+    // the hits of branches and decisions are arrays, which must not be shared with `b`
+    mergedItems[key] = [Array.isArray(bItemHits) ? [...bItemHits] : bItemHits, bItem];
   }
 
   const hits: Record<string, Hits | null> = {};
@@ -335,6 +350,8 @@ function renameConflictingFns(fnMap: Record<string, FunctionMapping>) {
  * * `s` - hit counts for statements
  * * `f` - hit count for functions
  * * `b` - hit count for branches
+ * * `decisionMap` - map of MC/DC decision metadata keyed by decision index, when enabled
+ * * `d` - hit counts for the test vectors of MC/DC decisions, when enabled
  */
 class FileCoverage {
   data: FileCoverageData;
@@ -347,6 +364,8 @@ class FileCoverage {
   declare readonly f: Record<string, number>;
   declare readonly b: Record<string, number[]>;
   declare readonly bT: Record<string, number[]> | undefined;
+  declare readonly decisionMap: Record<string, DecisionMapping> | undefined;
+  declare readonly d: Record<string, number[]> | undefined;
   declare readonly all: boolean | undefined;
 
   /**
@@ -354,13 +373,19 @@ class FileCoverage {
    * @param pathOrObj is a string that initializes
    * and empty coverage object with the specified file path or a data object that
    * has all the required properties for a file coverage object.
+   * @param reportLogic whether empty coverage tracks logical branch truthiness
+   * @param mcdc whether empty coverage tracks MC/DC decisions
    */
-  constructor(pathOrObj?: string | FileCoverage | FileCoverageData, reportLogic = false) {
+  constructor(
+    pathOrObj?: string | FileCoverage | FileCoverageData,
+    reportLogic = false,
+    mcdc = false,
+  ) {
     if (!pathOrObj) {
       throw new Error("Coverage must be initialized with a path or an object");
     }
     if (typeof pathOrObj === "string") {
-      this.data = emptyCoverage(pathOrObj, reportLogic);
+      this.data = emptyCoverage(pathOrObj, reportLogic, mcdc);
     } else if (isFileCoverage(pathOrObj)) {
       this.data = pathOrObj.data;
     } else if (typeof pathOrObj === "object") {
@@ -493,6 +518,30 @@ class FileCoverage {
       );
       this.data.bT = bT;
     }
+
+    if (this.decisionMap || other.decisionMap) {
+      const decisions = resolveDecisionEndColumns(this.decisionMap ?? {}, other.decisionMap ?? {});
+      const otherDecisions = resolveDecisionEndColumns(other.decisionMap ?? {}, decisions);
+      const [d, decisionMap] = mergeProp(
+        this.d ?? {},
+        decisions,
+        other.d ?? {},
+        otherDecisions,
+        keyFromDecision,
+        false,
+      );
+      this.data.d = d;
+      this.data.decisionMap = decisionMap;
+    }
+  }
+
+  /**
+   * returns an independence pair for each condition of each MC/DC decision, or `null` for
+   * the conditions that have none. Keyed by decision index. The ignored conditions are
+   * included, see `DecisionMapping.ignored`.
+   */
+  getIndependencePairs(): Record<string, (IndependencePair | null)[]> {
+    return independencePairs(this.decisionMap ?? {}, this.d ?? {});
   }
 
   computeSimpleTotals(property: "getLineCoverage" | "s" | "f"): Totals {
@@ -510,6 +559,14 @@ class FileCoverage {
       skipped: 0,
       pct: percent(covered, total),
     };
+  }
+
+  /**
+   * totals of the MC/DC conditions, covered when they have an independence pair. The
+   * ignored conditions are skipped.
+   */
+  computeMcdcTotals(): Totals {
+    return mcdcTotals(this.decisionMap ?? {}, this.getIndependencePairs());
   }
 
   computeBranchTotals(property: "b" | "bT"): Totals {
@@ -549,6 +606,9 @@ class FileCoverage {
         branchesTrue[bT].fill(0);
       });
     }
+    if (this.d) {
+      Object.values(this.d).forEach((vectors) => vectors.fill(0));
+    }
   }
 
   /**
@@ -567,6 +627,9 @@ class FileCoverage {
     if (this.bT) {
       ret.branchesTrue = this.computeBranchTotals("bT");
     }
+    if (this.decisionMap) {
+      ret.mcdc = this.computeMcdcTotals();
+    }
     return new CoverageSummary(ret);
   }
 }
@@ -581,6 +644,8 @@ dataProperties(FileCoverage, [
   "f",
   "b",
   "bT",
+  "decisionMap",
+  "d",
   "all",
 ]);
 

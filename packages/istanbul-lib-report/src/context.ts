@@ -45,15 +45,18 @@ function defaultSourceLookup(path: string): string {
 }
 
 function normalizeWatermarks(specified: Partial<Watermarks> = {}): Watermarks {
+  // a copy, the specified watermarks can be frozen or shared
+  const normalized: Partial<Watermarks> = { ...specified };
+
   Object.entries(watermarks.getDefault()).forEach(([k, value]) => {
     const key = k as keyof Watermarks;
-    const specValue = specified[key];
+    const specValue = normalized[key];
     if (!Array.isArray(specValue) || specValue.length !== 2) {
-      specified[key] = value;
+      normalized[key] = value;
     }
   });
 
-  return specified as Watermarks;
+  return normalized as Watermarks;
 }
 
 /**

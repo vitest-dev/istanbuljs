@@ -25,11 +25,14 @@ export type { FileCoverage } from "./file-coverage";
 export type {
   BranchMapping,
   Coverage,
+  DecisionMapping,
   FileCoverageData,
   FunctionMapping,
+  IndependencePair,
   Location,
   Range,
 } from "./file-coverage";
+export { isIndependencePair } from "./mcdc";
 
 /**
  * creates a coverage summary object

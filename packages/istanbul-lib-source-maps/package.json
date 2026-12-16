@@ -41,6 +41,8 @@
     "obug": "catalog:"
   },
   "devDependencies": {
+    "@vitest/istanbul-lib-instrument": "workspace:*",
+    "rolldown": "catalog:",
     "tsdown": "catalog:"
   },
   "engines": {

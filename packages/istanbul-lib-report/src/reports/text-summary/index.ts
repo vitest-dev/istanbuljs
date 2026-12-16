@@ -7,8 +7,10 @@ import type { CoverageSummary } from "@vitest/istanbul-lib-coverage";
 import type { Context, ReportNode } from "../../index";
 import ReportBase from "../../report-base";
 
-/** the four coverage metrics printed in the summary */
-type MetricKey = "statements" | "branches" | "functions" | "lines";
+/** the coverage metrics printed in the summary */
+type MetricKey = "statements" | "branches" | "functions" | "lines" | "mcdc";
+
+const LABELS: Partial<Record<MetricKey, string>> = { mcdc: "MC/DC" };
 
 /** options accepted by {@link TextSummaryReport} */
 export interface TextSummaryOptions {
@@ -31,7 +33,7 @@ class TextSummaryReport extends ReportBase {
     const cw = context.writer.writeFile(this.file);
     const printLine = function (key: MetricKey) {
       const str = lineForKey(summary, key);
-      const pct = summary[key].pct;
+      const pct = summary[key]!.pct;
       const clazz = context.classForPercent(key, typeof pct === "number" ? pct : NaN);
       cw.println(cw.colorize(str, clazz));
     };
@@ -42,15 +44,18 @@ class TextSummaryReport extends ReportBase {
     printLine("branches");
     printLine("functions");
     printLine("lines");
+    if (summary.mcdc) {
+      printLine("mcdc");
+    }
     cw.println("================================================================================");
     cw.close();
   }
 }
 
 function lineForKey(summary: CoverageSummary, key: MetricKey): string {
-  const metrics = summary[key];
+  const metrics = summary[key]!;
 
-  let name: string = key.substring(0, 1).toUpperCase() + key.substring(1);
+  let name: string = LABELS[key] ?? key.substring(0, 1).toUpperCase() + key.substring(1);
   if (name.length < 12) {
     name += "                   ".substring(0, 12 - name.length);
   }

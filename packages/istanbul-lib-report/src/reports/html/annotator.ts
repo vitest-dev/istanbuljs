@@ -5,6 +5,7 @@
 import type { FileCoverage, FunctionMapping, Range } from "@vitest/istanbul-lib-coverage";
 
 import InsertionText from "./insertion-text";
+import { annotateDecisions } from "./mcdc";
 
 const lt = "\u0001";
 const gt = "\u0002";
@@ -295,10 +296,14 @@ function annotateSourceCode(fileCoverage: FileCoverage, sourceStore: SourceStore
     } as StructuredTextItem);
     annotateLines(fileCoverage, structured);
     //note: order is important, since statements typically result in spanning the whole line and doing branches late
-    //causes mismatched tags
+    //causes mismatched tags. Conditions are the innermost ranges, inserted inside the others.
     annotateBranches(fileCoverage, structured);
     annotateFunctions(fileCoverage, structured);
     annotateStatements(fileCoverage, structured);
+    annotateDecisions(fileCoverage, structured, code, {
+      open: (className, description) => lt + `span class="${className}"` + title(description) + gt,
+      close: lt + "/span" + gt,
+    });
     structured.shift();
 
     codeArray = structured.map((item) => customEscape(item.text.toString()) || "&nbsp;");

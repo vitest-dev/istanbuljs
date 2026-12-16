@@ -4,6 +4,8 @@
 
 > Fork of [`istanbuljs/istanbuljs`](https://github.com/istanbuljs/istanbuljs) for [Vitest](https://vitest.dev).
 
+See the coverage report of this repository at https://vitest-dev.github.io/istanbuljs.
+
 ## Contribution
 
 - [Contributing Guide](https://github.com/vitest-dev/vitest/blob/main/CONTRIBUTING.md)

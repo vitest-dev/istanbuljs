@@ -1,4 +1,4 @@
-/* the helpers for the AST nodes shared by the MC/DC modules */
+/* the helpers for the AST nodes shared by the instrumenter modules */
 import type { ESTree } from "rolldown/utils";
 
 type Node = ESTree.Node;

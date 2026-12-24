@@ -17,6 +17,7 @@ import { SHA, MAGIC_KEY, MAGIC_VALUE } from "./constants";
 import { getIgnoredLines } from "./ignored-lines";
 import { DecisionCoverage } from "./mcdc";
 import type { DecisionCoverageOptions } from "./mcdc";
+import { coverOptionalChain, optionalChainHelper } from "./optional-chain";
 import { SourceCoverage } from "./source-coverage";
 import type { InputSourceMap, SourceCoverageData } from "./source-coverage";
 
@@ -43,6 +44,8 @@ export interface VisitorOptions {
   mcdc: boolean;
   /** modules and exports that create JSX elements, see `InstrumenterOptions.jsxSources` */
   jsxSources: string[];
+  /** report each optional link of optional chains as a branch (default `false`) */
+  reportOptionalChain: boolean;
   /** the global coverage variable scope (default `this`) */
   coverageGlobalScope: string;
   /** use an evaluated function to find coverageGlobalScope (default `true`) */
@@ -201,6 +204,8 @@ class VisitState {
   reportLogic: boolean;
   mcdc?: DecisionCoverage;
   terminatedDirectives: Set<number>;
+  reportOptionalChain: boolean;
+  usesOptionalChainHelper: boolean;
   commentsByEnd: Map<number, Comment>;
   parents: WeakMap<Node, ParentInfo>;
   skipAll: WeakSet<Node>;
@@ -219,6 +224,7 @@ class VisitState {
     ignoreLines = false,
     storeInputSourceMap = true,
     mcdc?: DecisionCoverageOptions,
+    reportOptionalChain = false,
   ) {
     this.code = code;
     this.s = s;
@@ -242,6 +248,8 @@ class VisitState {
     this.reportLogic = reportLogic;
     this.mcdc = mcdc && new DecisionCoverage(this, mcdc);
     this.terminatedDirectives = new Set();
+    this.reportOptionalChain = reportOptionalChain;
+    this.usesOptionalChainHelper = false;
     this.commentsByEnd = new Map(comments.map((c) => [c.end, c]));
     this.parents = new WeakMap();
     this.skipAll = new WeakSet();
@@ -802,6 +810,12 @@ function coverLogicalExpression(this: VisitState, node: ESTree.LogicalExpression
   wrapConditions?.();
 }
 
+function coverChainExpression(this: VisitState, node: ESTree.ChainExpression) {
+  if (this.reportOptionalChain) {
+    coverOptionalChain(this, node);
+  }
+}
+
 const codeVisitor: Record<string, VisitFunction[]> = {
   ArrowFunctionExpression: [convertArrowExpression, coverFunction],
   AssignmentPattern: [coverAssignmentPattern],
@@ -835,6 +849,7 @@ const codeVisitor: Record<string, VisitFunction[]> = {
   LabeledStatement: [coverStatement],
   ConditionalExpression: [coverTernary],
   LogicalExpression: [coverLogicalExpression],
+  ChainExpression: [coverChainExpression],
 };
 
 // the position where code can be inserted at the start of the program
@@ -1002,6 +1017,7 @@ function instrumentProgram(
     visitorOpts.ignoreLines,
     visitorOpts.storeInputSourceMap,
     visitorOpts.mcdc ? { program, jsxSources: visitorOpts.jsxSources } : undefined,
+    visitorOpts.reportOptionalChain,
   );
 
   // the rewire plugin (and potentially other middleware)
@@ -1073,7 +1089,8 @@ function instrumentProgram(
     `{${varName}=function(){return actualCoverage;};}` +
     "return actualCoverage;}" +
     // explicitly call the function to ensure coverage is always initialized
-    `${varName}();`;
+    `${varName}();` +
+    (visitState.usesOptionalChainHelper ? optionalChainHelper(varName) : "");
   s.prependRight(visitState.bodyStart(program), header);
 
   return {

@@ -10,18 +10,18 @@ allowBuilds:
 packages:
   - packages/*
 catalog:
-  "@types/node": ^26.6.11
-  tsdown: ^0.23.7
+  "@types/node": ^26.6.12
+  tsdown: ^0.23.13
   "@istanbuljs/schema": ^0.1.6
   "@jridgewell/remapping": ^2.3.5
   "@jridgewell/trace-mapping": ^0.3.31
-  magic-string: ^1.4.5
+  magic-string: ^1.5.3
   rolldown: ^1.0.0
   obug: ^3.0.0
-  oxfmt: ^0.80.0
-  oxlint: ^1.95.0
-  preact: ^11.2.0
-  playwright: ^1.65.1
+  oxfmt: ^0.84.0
+  oxlint: ^1.99.0
+  preact: ^11.3.0
+  playwright: ^1.66.1
   vitest: ^5.1.2
   yaml: ^2.9.1
   "@vitest/browser-playwright": ^5.1.2

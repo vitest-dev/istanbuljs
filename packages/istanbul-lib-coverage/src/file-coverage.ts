@@ -32,10 +32,33 @@ export interface FunctionMapping {
   line: number;
 }
 
+/**
+ * the type of a branch and the paths in its `locations`:
+ *
+ * * `if` - the consequent and the alternate, which may be implicit
+ * * `cond-expr` - the consequent and the alternate of a conditional expression
+ * * `binary-expr` - each operand of a chain of logical expressions
+ * * `switch` - each case
+ * * `default-arg` - the default value of a parameter or a destructuring pattern
+ * * `optional-chain` - an optional link of an optional chain, e.g. `?.b` in `a?.b`. Its
+ *   locations are the continuation, from the `?.` token to the end of the link (`?.b`,
+ *   `?.[key]` or `?.(args)`), and the short-circuit, the `?.` token. The short-circuit counts
+ *   the evaluations of the chain that do not continue at the link, including the ones
+ *   short-circuited by an earlier link of the chain. Only reported when it is enabled.
+ */
+export type BranchType =
+  | "if"
+  | "cond-expr"
+  | "binary-expr"
+  | "switch"
+  | "default-arg"
+  | "optional-chain";
+
 /** metadata for a single branch in the instrumented source */
 export interface BranchMapping {
   loc: Range;
-  type: string;
+  /** one of {@link BranchType}, or a custom type from other coverage tooling */
+  type: BranchType | (string & {});
   locations: Range[];
   line: number;
 }

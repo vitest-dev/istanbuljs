@@ -36,6 +36,11 @@ export interface InstrumenterOptions {
    */
   jsxSources: string[];
   /**
+   * report each optional link of optional chains, e.g. `?.b` in `a?.b`, as a branch with two
+   * paths: the chain continues at the link, or it is short-circuited (default `false`)
+   */
+  reportOptionalChain: boolean;
+  /**
    * @deprecated has no effect, comments of the original code are always preserved
    */
   preserveComments: boolean;
@@ -136,6 +141,7 @@ class Instrumenter {
       reportLogic: opts.reportLogic,
       mcdc: opts.mcdc,
       jsxSources: opts.jsxSources,
+      reportOptionalChain: opts.reportOptionalChain,
       coverageGlobalScope: opts.coverageGlobalScope,
       coverageGlobalScopeFunc: opts.coverageGlobalScopeFunc,
       ignoreClassMethods: opts.ignoreClassMethods,

@@ -24,6 +24,7 @@ export type { CoverageSummaryData, Totals } from "./coverage-summary";
 export type { FileCoverage } from "./file-coverage";
 export type {
   BranchMapping,
+  BranchType,
   Coverage,
   DecisionMapping,
   FileCoverageData,
